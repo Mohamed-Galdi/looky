@@ -1,0 +1,61 @@
+// Looky — Prisma schema (Phase 0)
+// Only Settings + Profile are created in Phase 0. Feed, Job, AiRun and
+// ScoringRule arrive with their own migrations in later phases.
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL") // Neon: required for Prisma Migrate
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Single row (id = 1). This is your CV, fed into every AI prompt.
+model Profile {
+  id             Int      @id @default(1)
+  aboutMe        String?  @db.Text
+  careerSummary  String?  @db.Text
+  education      Json?    // [{ degree, institution, year }]
+  diplomas       Json?
+  experience     Json?    // [{ title, company, period, description }]
+  projects       Json?    // [{ name, description, link? }]
+  skills         Json?    // string[]
+  languages      Json?    // [{ language, level }]
+  certifications Json?
+  github         String?
+  portfolio      String?
+  linkedin       String?
+  proposalStyle  String?  @db.Text // free-text notes on tone/length preferences
+  updatedAt      DateTime @updatedAt
+}
+
+// Single row (id = 1). Everything from Settings sections 3–6.
+model Settings {
+  id                  Int      @id @default(1)
+
+  // AI
+  openRouterApiKey    String?
+  aiModel             String   @default("deepseek/deepseek-r1:free")
+  aiFallbackModel     String?  @default("meta-llama/llama-3.3-70b-instruct:free")
+  aiTemperature       Float    @default(0.6)
+  aiMaxTokens         Int      @default(1500)
+  systemPrompt        String?  @db.Text
+  proposalPrompt      String?  @db.Text
+  summaryPrompt       String?  @db.Text
+  keywordThreshold    Int      @default(30) // minimum keyword score to trigger an AI call
+
+  // Telegram
+  telegramBotToken    String?
+  telegramChatId      String?
+  telegramThreshold   Int      @default(70) // minimum AI score to send a notification
+
+  // General
+  timezone            String   @default("Africa/Casablanca")
+  maxJobsPerCheck     Int      @default(10) // safety cap on AI calls per single check run
+  historyRetentionDays Int?    // null = keep forever
+  darkMode            Boolean  @default(false)
+
+  updatedAt           DateTime @updatedAt
+}
