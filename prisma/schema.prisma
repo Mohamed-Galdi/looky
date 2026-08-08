@@ -1,6 +1,6 @@
 // Looky — Prisma schema
-// Phase 0: Settings + Profile. Phase 1 adds Feed + Job. AiRun and ScoringRule
-// arrive with their own migrations in later phases (Phases 3 & 4).
+// Phase 0: Settings + Profile. Phase 1 adds Feed + Job. Phase 3 adds
+// ScoringRule. AiRun arrives with its own migration in Phase 4.
 
 datasource db {
   provider = "postgresql"
@@ -61,6 +61,14 @@ model Job {
   @@index([feedId, externalId])
   @@index([feedId, titleNormalized, publishedAt])
   @@index([status])
+}
+
+model ScoringRule {
+  id        String   @id @default(cuid())
+  keyword   String
+  weight    Int // can be negative, e.g. WordPress -25
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
 }
 
 // Single row (id = 1). This is your CV, fed into every AI prompt.

@@ -219,3 +219,50 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how t
 - **Charts render empty-state** ("No applications yet") when there are no `APPLIED` jobs — no chart-library errors on empty arrays.
 - **User data preserved:** verification is baseline-relative (asserts deltas on a disposable `static-test` platform) so real feeds/jobs in the DB are never deleted or assumed away. The `baaeed` feed present in the DB is the user's own data.
 - Recharts 3.x is the only new dependency (~113 kB first-load on `/dashboard`); charts are `"use client"` and receive serialized data from the server page.
+
+---
+
+## Phase 3 — Keyword Scoring — ✅ Done (local, migration applied to live Neon)
+
+**Objective:** score every new job on ingestion and gate AI processing behind a threshold.
+
+### What was done
+
+- **Schema** (`prisma/schema.prisma`):
+  - `ScoringRule` model per spec §4.2: `keyword`, `weight` (Int, negative allowed), `enabled`, `createdAt`.
+  - Migration `20260808181952_add_scoring_rule` — **created and applied** to the live Neon DB via `prisma migrate dev`.
+- **Seeds** (`prisma/seed.ts`): upserts the 7 spec-default rules (deterministic ids `seed-<slug>`, `update: {}` so re-seeding never clobbers edits): Laravel +30, PHP +20, Vue +15, MySQL +10, Node +5, React −5, WordPress −25.
+- **Scoring engine** (`lib/scoring/engine.ts`): pure `scoreJob(job, rules)` per spec §6 — lowercases `title + description`, sums the weight of every enabled rule whose keyword is a substring, floors at 0.
+- **API routes**:
+  - `GET/POST /api/scoring` — list (ordered by keyword) + create (zod-validated; weight −1000..1000).
+  - `PATCH/DELETE /api/scoring/:id` — update + delete (404 via P2025). Session-auth'd by middleware like the rest.
+- **`/api/cron/check` updated**: fetches enabled rules + `Settings.keywordThreshold` once per run; every new job is scored right after dedup. Score < threshold → stored as `status: IGNORED, ignoreReason: "low_score"`; otherwise stays `NEW`. Response gains a `jobsIgnored` counter.
+- **Settings → Scoring tab** (`components/settings/scoring-manager.tsx`): inline-editable table (Keyword / Weight / Enabled) with per-row Save (POST for new, PATCH for existing), add-rule, and confirm-to-delete. Positive weights render green, negative red. Header explains the floor-at-0 rule, that low-score jobs become Ignored, the current threshold (read-only — the editable field lives in Settings → AI, Phase 4), and that changes apply only to newly ingested jobs.
+- No changes to the jobs table UI — the existing status filter already lists `Ignored`, so low-score jobs are visible exactly as spec'd.
+- `npm run lint`, `npx tsc --noEmit`, and `npm run build` all pass.
+
+### Acceptance criteria status
+
+| Criterion | Status |
+| --------- | ------ |
+| Editing a keyword's weight and re-running a check changes `keywordScore` on newly ingested jobs (no retroactive rescore) | ✅ verified (Laravel 30→100; new item scored 100, pre-existing item stayed at 50) |
+| A job scoring below `keywordThreshold` is stored with `status: IGNORED, ignoreReason: "low_score"` and is visible in the jobs table when filtering by that status | ✅ verified (WordPress/React → 0, Vue+MySQL → 25, all `IGNORED`+`low_score`; `/api/jobs?status=IGNORED&platform=…` returned exactly 3) |
+
+### How to test locally
+
+1. `npm run dev`, log in with **`looky-admin`**, open **Settings → Scoring** — the 7 seeded rules appear; edit a weight, click Save, and the row updates.
+2. Ingest: trigger `POST /api/cron/check` (bearer `CRON_SECRET`) — jobs whose title/description match enabled keywords now carry a `keywordScore`; below-threshold ones are stored as Ignored.
+3. Open **Jobs**, filter status = **Ignored** — low-score jobs show with their badge and a `keywordScore` below the threshold.
+4. Bump a rule's weight, ingest a *new* item, and check that the new job's score reflects the new weight while existing jobs are untouched.
+
+### Deployment notes (pending)
+
+- The migration is already applied to the live Neon DB (nothing to run locally). For a fresh environment: `npx prisma migrate deploy` then `npx prisma db seed` (seed now also inserts the default rules).
+
+### Remarks / gotchas
+
+- **Scoring reads the DB at check time**, so editing rules takes effect on the very next check run without a redeploy — and, per the acceptance criteria, never retroactively rescored (that's a Phase 7 "Database maintenance" action).
+- `keywordThreshold` defaults to 30 and lives on `Settings` (the AI tab, Phase 4, makes it editable). The Scoring tab shows it read-only for context.
+- Deterministic seed ids (`seed-<slug>`) make seeding idempotent; deleting a seeded row is permanent (re-seed only re-creates it if the row is gone).
+- Verification used a fixture feed under `public/test-feeds/` (dev server picked up edits without restart) plus throwaway scripts; all deleted afterwards and the DB left clean (0 leftover `phase3test` jobs/feeds, Laravel weight restored to 30, no `Zebra` rule). The user's own feeds/jobs were untouched — only `lastSeenAt` was bumped on them by the two cron runs, which is normal behaviour.
+- `feedsProcessed` was 3 (not 1) during the test because the user's real feeds are enabled — per-feed isolation still works, and the per-platform assertions were scoped to the disposable `phase3test` platform.

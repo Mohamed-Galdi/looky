@@ -33,7 +33,30 @@ async function main() {
     },
   });
 
-  console.log("Seeded Settings (id=1) and Profile (id=1).");
+  const defaultRules = [
+    { keyword: "Laravel", weight: 30 },
+    { keyword: "PHP", weight: 20 },
+    { keyword: "Vue", weight: 15 },
+    { keyword: "MySQL", weight: 10 },
+    { keyword: "Node", weight: 5 },
+    { keyword: "React", weight: -5 },
+    { keyword: "WordPress", weight: -25 },
+  ];
+
+  for (const rule of defaultRules) {
+    await prisma.scoringRule.upsert({
+      where: { id: `seed-${rule.keyword.toLowerCase()}` },
+      update: {},
+      create: {
+        id: `seed-${rule.keyword.toLowerCase()}`,
+        keyword: rule.keyword,
+        weight: rule.weight,
+        enabled: true,
+      },
+    });
+  }
+
+  console.log("Seeded Settings (id=1), Profile (id=1), and default ScoringRule rows.");
 }
 
 main()

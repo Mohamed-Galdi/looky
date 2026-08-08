@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Feed } from "@prisma/client";
+import type { Feed, ScoringRule } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { loadFeed } from "@/lib/rss/fetcher";
 import { matchExistingJob, normalizeTitle } from "@/lib/dedupe/matcher";
+import { scoreJob } from "@/lib/scoring/engine";
 import type { RssItem } from "@/lib/rss/parser";
+
+const DEFAULT_KEYWORD_THRESHOLD = 30;
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -25,11 +28,19 @@ export async function POST(request: NextRequest) {
     orderBy: { createdAt: "asc" },
   });
 
+  const [rules, settings] = await Promise.all([
+    prisma.scoringRule.findMany({ where: { enabled: true } }),
+    prisma.settings.findUnique({ where: { id: 1 } }),
+  ]);
+  const scoringRules = rules as ScoringRule[];
+  const keywordThreshold = settings?.keywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
+
   const now = new Date();
   const errors: RunError[] = [];
   let feedsProcessed = 0;
   let jobsCreated = 0;
   let jobsDuplicated = 0;
+  let jobsIgnored = 0;
 
   for (const feed of feeds) {
     try {
@@ -42,8 +53,9 @@ export async function POST(request: NextRequest) {
         if (existing) {
           duplicated += 1;
         } else {
-          await createJob(feed, item);
+          const ignored = await createJob(feed, item, scoringRules, keywordThreshold);
           created += 1;
+          if (ignored) jobsIgnored += 1;
         }
       }
 
@@ -71,11 +83,23 @@ export async function POST(request: NextRequest) {
     feedsProcessed,
     jobsCreated,
     jobsDuplicated,
+    jobsIgnored,
     errors,
   });
 }
 
-async function createJob(feed: Feed, item: RssItem) {
+async function createJob(
+  feed: Feed,
+  item: RssItem,
+  rules: ScoringRule[],
+  keywordThreshold: number
+): Promise<boolean> {
+  const keywordScore = scoreJob(
+    { title: item.title, description: item.description },
+    rules
+  );
+  const belowThreshold = keywordScore < keywordThreshold;
+
   await prisma.job.create({
     data: {
       feedId: feed.id,
@@ -87,7 +111,11 @@ async function createJob(feed: Feed, item: RssItem) {
       url: item.url,
       description: item.description,
       publishedAt: item.publishedAt,
-      status: "NEW",
+      keywordScore,
+      status: belowThreshold ? "IGNORED" : "NEW",
+      ignoreReason: belowThreshold ? "low_score" : null,
     },
   });
+
+  return belowThreshold;
 }
