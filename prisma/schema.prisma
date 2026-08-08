@@ -1,6 +1,6 @@
-// Looky — Prisma schema (Phase 0)
-// Only Settings + Profile are created in Phase 0. Feed, Job, AiRun and
-// ScoringRule arrive with their own migrations in later phases.
+// Looky — Prisma schema
+// Phase 0: Settings + Profile. Phase 1 adds Feed + Job. AiRun and ScoringRule
+// arrive with their own migrations in later phases (Phases 3 & 4).
 
 datasource db {
   provider = "postgresql"
@@ -8,6 +8,59 @@ datasource db {
 
 generator client {
   provider = "prisma-client-js"
+}
+
+enum JobStatus {
+  NEW
+  PROCESSING
+  AI_FAILED
+  READY
+  APPLIED
+  IGNORED
+  ARCHIVED
+}
+
+model Feed {
+  id             String    @id @default(cuid())
+  name           String
+  platform       String    @unique // slug, e.g. "baaeed" — dedup namespace
+  rssUrl         String
+  enabled        Boolean   @default(true)
+  checkInterval  Int       @default(600) // seconds; informational, actual cadence set by the GitHub Actions schedule
+  promptOverride String?   @db.Text // appended to the AI system prompt for this platform only
+  lastCheckedAt  DateTime?
+  createdAt      DateTime  @default(now())
+  jobs           Job[]
+}
+
+model Job {
+  id              String    @id @default(cuid())
+  feedId          String
+  feed            Feed      @relation(fields: [feedId], references: [id])
+  platform        String // denormalized copy of feed.platform for fast filtering
+  externalId      String? // from the feed item, if the platform provides one
+  title           String
+  titleNormalized String // lowercased, trimmed, whitespace-collapsed — used for dedup
+  company         String?
+  url             String
+  description     String    @db.Text
+  publishedAt     DateTime
+  firstSeenAt     DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now()) // bumped every check that finds this item still in the feed
+  keywordScore    Int       @default(0)
+  aiScore         Int?
+  summary         String?   @db.Text
+  proposal        String?   @db.Text
+  reasoning       String?   @db.Text
+  status          JobStatus @default(NEW)
+  ignoreReason    String? // "low_score" | "manual"
+  notified        Boolean   @default(false)
+  appliedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([feedId, externalId])
+  @@index([feedId, titleNormalized, publishedAt])
+  @@index([status])
 }
 
 // Single row (id = 1). This is your CV, fed into every AI prompt.

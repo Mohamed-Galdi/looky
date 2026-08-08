@@ -11,7 +11,7 @@ export const config = {
      *   and CRON_SECRET bearer token respectively)
      * - Next.js internals and static files
      */
-    "/((?!_next/static|_next/image|favicon.ico|login|api/auth|api/cron|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|login|api/auth|api/cron|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|xml)$).*)",
   ],
 };
 

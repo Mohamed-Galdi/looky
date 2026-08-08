@@ -90,3 +90,70 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how t
 - Prisma 6 is pinned on purpose — the spec schema (`prisma-client-js` generator, `directUrl` in the datasource block) is incompatible with Prisma 7.
 - `vercel.json` and `.github/workflows/check.yml` are intentionally deferred to Phase 1 (they concern the cron route, which doesn't exist yet).
 - `Secure` cookie flag is on in production — logins over plain `http` locally will still work because local dev uses `next dev` (development mode). `next start` in production mode over `http://localhost` will reject the cookie in a browser; that's expected.
+
+---
+
+## Phase 1 — Feeds, RSS Ingestion & Dedup — ✅ Done (local, not yet deployed)
+
+**Objective:** configure RSS feeds in Settings, ingest them via a scheduled check, and dedupe items into `Job` rows.
+
+### What was done
+
+- **Schema** (`prisma/schema.prisma`):
+  - `JobStatus` enum: `NEW`, `PROCESSING`, `AI_FAILED`, `READY`, `APPLIED`, `IGNORED`, `ARCHIVED`.
+  - `Feed` model: `platform` (unique slug), `name`, `rssUrl`, `enabled`, `checkInterval` (seconds, default 600), `promptOverride?`, `lastCheckedAt?`; timestamps.
+  - `Job` model: `feedId` + denormalized `platform`, `externalId?` (per-feed stable id), `title` + `titleNormalized`, `company?`, `url` (unique), `description`, `publishedAt`, `firstSeenAt`/`lastSeenAt`, `keywordScore`/`aiScore` (int, default 0), `status` (default `NEW`), `ignoreReason?`, `notified` (default false). Unique + indexes on `[feedId, externalId]`, `[feedId, titleNormalized, publishedAt]`, `[status]`, `[url]`.
+  - Migration `20260808164915_add_feed_job` — **applied** to the live Neon DB.
+- **RSS ingestion** (`lib/rss/`):
+  - `parser.ts` — `parseFeedXml()` → `{ title, items }` using `rss-parser`; each item gets `externalId` (guid), `title`, `company` (dc:creator), `url`, `description` (contentSnippet preferred), `publishedAt`.
+  - `fetcher.ts` — `fetchFeedText()` / `loadFeed()` with browser UA, 15s timeout, abort signal, and an error-isolating wrapper (404 / timeouts / bad XML become per-feed errors, not crashes).
+- **Dedup** (`lib/dedupe/matcher.ts`): `normalizeTitle()` (lowercase, trim, collapse whitespace, strip trailing punctuation) + `matchExistingJob()`.
+  - Exact `externalId` match → duplicate (bump `lastSeenAt`).
+  - Same `(feedId, titleNormalized, publishedAt)` with the **same** company → duplicate.
+  - Same title+time but a **different** company → genuine repost (two companies advertising the same opening) → **new** Job. Per spec §5.2.
+- **API routes**:
+  - `POST/GET /api/feeds` — CRUD list + create (zod-validated, 409 on duplicate `platform` slug).
+  - `PATCH/DELETE /api/feeds/[id]` — update (409 on platform conflict, 404 via Prisma P2025) and delete (409 when the feed has job history, otherwise 200).
+  - `POST /api/feeds/test` — fetch + parse a URL, return `{ ok, feedTitle, itemCount, firstItem }` (or `{ ok: false, error }`).
+  - `GET /api/jobs` — filterable (status/platform/search) + paginated job list.
+  - `POST /api/cron/check` — bearer `CRON_SECRET` auth; fetches **all enabled feeds**, one-by-one with per-feed try/catch; inserts new Jobs, bumps `lastSeenAt` on duplicates, updates `lastCheckedAt`; returns `{ ok, feedsProcessed, jobsCreated, jobsDuplicated, errors }`. `export const maxDuration = 300`.
+- **Settings UI** (Settings sidebar now shows tabs: Profile / Platforms / AI / Scoring / Telegram / General):
+  - `components/settings/settings-tabs.tsx` + `components/settings/platforms-manager.tsx` — full feed management: table, enable/disable Switch, Test-feed button + result dialog, edit/delete dropdown, Add/Edit dialog (name, platform slug, RSS URL, check interval, prompt override), delete-confirm flow.
+  - `app/(dashboard)/settings/layout.tsx` wraps the tabs; `/settings` redirects to `/settings/platforms`; `profile/ai/scoring/telegram/general` are "Coming soon" shells.
+  - New shadcn components added: `tabs`, `dialog`, `table`, `switch`, `textarea`, `badge`.
+- **Scheduling / deploy config**:
+  - `.github/workflows/check.yml` — cron `*/10 * * * *`; calls `${{ vars.APP_URL }}/api/cron/check` with `Authorization: Bearer ${{ secrets.CRON_SECRET }}`; only needs the two secrets to exist (workflow is inert until `APP_URL` var is set).
+  - `vercel.json` — `maxDuration: 300` for the cron route (spec §4.2 batch window).
+- `middleware.ts` now also whitelists public `*.xml` static files so test feeds in `/public` are fetchable without auth.
+- `npm run lint`, `npx tsc --noEmit`, and `npm run build` all pass.
+
+### Acceptance criteria status
+
+| Criterion | Status |
+| --------- | ------ |
+| Adding a real RSS URL and triggering a manual check results in new `Job` rows | ✅ verified end-to-end (HN feed → 20 jobs) |
+| Running the check twice in a row without new feed items produces zero new Job rows and updates `lastSeenAt` | ✅ verified (`jobsCreated:0, jobsDuplicated:3` + `lastSeenAt` bumped) |
+| An invalid/unreachable RSS URL on one feed does not stop other feeds | ✅ verified (bad feed isolated in `errors[]`, others still processed, response `ok:false`) |
+| A new RSS item appears queryable via `/api/jobs` | ✅ verified |
+| Feed CRUD, auth, and feed-test endpoints work | ✅ verified (create/dup-409/invalid-400/patch/delete/delete-with-jobs-409, 401s, test feed parses) |
+| Repost detection (same title+time, different company, no guid) creates a new Job | ✅ verified (1 new + 2 dups) |
+
+### How to test locally
+
+1. `npm run dev`, log in with **`looky-admin`**, go to **Settings → Platforms**.
+2. Click **Add platform**, enter e.g. `Hacker News` / `hn` / `https://hnrss.org/frontpage` / interval 600, save.
+3. Trigger ingestion: `curl -X POST http://localhost:3000/api/cron/check -H "Authorization: Bearer <CRON_SECRET from .env>"` → `{"ok":true,"feedsProcessed":1,"jobsCreated":20,...}`. Run it twice — the second run reports `jobsCreated:0, jobsDuplicated:20`.
+4. Browse results: `/api/jobs` (or add a Badge for "Jobs" later) — jobs appear with `status NEW`.
+5. Test-feed UX: use **Test feed** in the row's dropdown with any URL — it shows `{ ok, feedTitle, itemCount, firstItem }` or a clear error (e.g. `Feed returned HTTP 404 Not Found`).
+
+### Deployment notes (pending)
+
+- Vercel: set `CRON_SECRET` (same value as `.env`), `APP_URL` (e.g. `https://looky.vercel.app`), and re-run `npx prisma migrate deploy` — the `check.yml` workflow stays inert until `APP_URL` var exists.
+- `.env.example` was already updated for `CRON_SECRET`; it's present in local `.env`.
+
+### Remarks / gotchas
+
+- **Bcrypt `$` escaping still applies** (see Phase 0) — `CRON_SECRET` has no `$`, but anything placed in `.env` must escape `$` as `\$`.
+- `rss-parser` returns feed items with varied shapes; `company` comes from `creator`/`dc:creator` and may be undefined — dedup then treats title+time matches as duplicates (no company info means no basis to call it a repost).
+- `externalId` is sourced from the item `guid`; feeds without guids (e.g. Atom, some RSS) fall back to title+time matching (verified via the guid-less repost test).
+- Verification was done with a throwaway script against `next start` on a spare port plus a deterministic fixture feed under `public/test-feeds/` — the fixture was deleted after verification, and the DB was left clean (0 feeds / 0 jobs).

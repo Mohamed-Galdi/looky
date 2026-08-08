@@ -1,0 +1,7 @@
+{
+  "functions": {
+    "app/api/cron/check/route.ts": {
+      "maxDuration": 300
+    }
+  }
+}
