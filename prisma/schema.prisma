@@ -119,8 +119,8 @@ model Settings {
 
   // AI
   openRouterApiKey    String?
-  aiModel             String   @default("deepseek/deepseek-r1:free")
-  aiFallbackModel     String?  @default("meta-llama/llama-3.3-70b-instruct:free")
+  aiModel             String   @default("openai/gpt-oss-20b:free")
+  aiFallbackModel     String?  @default("nvidia/nemotron-3-super-120b-a12b:free")
   aiTemperature       Float    @default(0.6)
   aiMaxTokens         Int      @default(1500)
   systemPrompt        String?  @db.Text

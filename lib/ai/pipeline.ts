@@ -14,7 +14,7 @@ import {
 // move the job to READY (or AI_FAILED). Never throws — the cron route relies on
 // this to keep processing the rest of the batch.
 
-const DEFAULT_MODEL = "deepseek/deepseek-r1:free";
+const DEFAULT_MODEL = "openai/gpt-oss-20b:free";
 
 export interface AiContext {
   settings: Settings | null;

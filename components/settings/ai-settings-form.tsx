@@ -154,7 +154,7 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
             id="ai-model"
             value={form.aiModel}
             onChange={(e) => update("aiModel", e.target.value)}
-            placeholder="deepseek/deepseek-r1:free"
+            placeholder="openai/gpt-oss-20b:free"
           />
           <p className="text-xs text-muted-foreground">
             Confirm which models carry the <code className="rounded bg-muted px-1">:free</code> suffix — the roster rotates.
@@ -166,7 +166,7 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
             id="ai-fallback-model"
             value={form.aiFallbackModel}
             onChange={(e) => update("aiFallbackModel", e.target.value)}
-            placeholder="meta-llama/llama-3.3-70b-instruct:free"
+            placeholder="nvidia/nemotron-3-super-120b-a12b:free"
           />
           <p className="text-xs text-muted-foreground">
             Used once if the primary model fails or returns unparseable output. Empty disables the retry.

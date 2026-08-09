@@ -7,7 +7,7 @@ export default async function AiSettingsPage() {
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
 
   const initial = {
-    aiModel: settings?.aiModel ?? "deepseek/deepseek-r1:free",
+    aiModel: settings?.aiModel ?? "openai/gpt-oss-20b:free",
     aiFallbackModel: settings?.aiFallbackModel ?? "",
     aiTemperature: settings?.aiTemperature ?? 0.6,
     aiMaxTokens: settings?.aiMaxTokens ?? 1500,

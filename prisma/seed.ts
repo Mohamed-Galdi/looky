@@ -11,8 +11,8 @@ async function main() {
     update: {},
     create: {
       id: 1,
-      aiModel: "deepseek/deepseek-r1:free",
-      aiFallbackModel: "meta-llama/llama-3.3-70b-instruct:free",
+      aiModel: "openai/gpt-oss-20b:free",
+      aiFallbackModel: "nvidia/nemotron-3-super-120b-a12b:free",
       aiTemperature: 0.6,
       aiMaxTokens: 1500,
       keywordThreshold: 30,
