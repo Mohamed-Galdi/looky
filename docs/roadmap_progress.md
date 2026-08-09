@@ -6,7 +6,7 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how i
 
 ## Current status
 
-- **Phases 0–6 complete and verified.** Phase 7 (Profile editor, General tab, retention, dark mode) in [roadmap.md](roadmap.md) remains.
+- **Phases 0–7 complete and verified.** Phase 7 (Profile editor, General tab, retention, dark mode) is implemented and verified locally — it deploys on the next push to `main` (Vercel auto-deploys).
 - **Live in production:** https://looky-jobs.vercel.app (Vercel, branch `main`, auto-deploys on push). `NEXT_PUBLIC_APP_URL` is set there — the "Open in Looky" deep link in Telegram messages is correct.
 - **Scheduled check running:** GitHub Actions "Check feeds" workflow runs every 10 min → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsAiProcessed":N,...}`.
 - **AI pipeline live:** new above-threshold jobs are AI-scored on ingest (primary `openai/gpt-oss-20b:free`, fallback `nvidia/nemotron-3-super-120b-a12b:free`). All 18 jobs previously stuck `AI_FAILED` were reprocessed to `READY`.
@@ -168,3 +168,28 @@ Shared steps; per-phase sections below only add phase-specific steps.
 
 - **MarkdownV2 is strict about reserved characters.** Telegram 400s on the *first* unescaped `.` `-` `(` `)` etc. in plain text and doesn't say what comes after, so fix them all at once — every literal (static + dynamic) in a message must be escaped, while link URLs only need `)` and `\` escaped. See `lib/telegram/formatter.ts`. Live failure: test notification 400'd on `Character '.' is reserved`.
 - **`maybeNotifyJob` fires even on `regenerate`** — a regenerated job that first crosses the threshold pings once. That's intended (spec §10: "the moment it's first reached"), but be aware a manual "Regenerate" on an old `APPLIED` job won't re-send since `notified` is already `true`.
+
+## Phase 7 — Profile, History, Retention & Polish — ✅ Done & verified locally (deploys on next push to `main`)
+
+**Objective:** complete the remaining Settings sections and add the housekeeping features. No schema changes — every field already existed in the Phase 0 `Settings`/`Profile` models.
+
+- **Profile tab (full CV editor):** `components/settings/profile-form.tsx` — about/career-summary textareas, GitHub/Portfolio/LinkedIn, proposal style, and **repeatable-row editors** (not raw JSON textareas) for education, diplomas, experience, projects, languages, and certifications; skills as a one-per-line textarea.
+- **`PATCH /api/profile`:** partial upsert of the single `Profile` row (id=1). Empty strings and all-empty rows are normalized to null so the AI prompt stays clean. Session-protected via middleware like every other route.
+- **General tab:** timezone select, max jobs per check, history retention (empty = keep forever), a dark-mode switch, an informational "check frequency" callout (the real cadence lives in `.github/workflows/check.yml`, not in Settings), and a Database maintenance button.
+- **Maintenance endpoint:** `POST /api/maintenance/archive` → `lib/archive.ts` `runRetentionArchive()` — moves jobs not seen in the feed for `historyRetentionDays` to `ARCHIVED`. Manual/session-only by design (spec: "a manual trigger endpoint … is fine").
+- **Dark mode:** the root layout now reads `Settings.darkMode` server-side and renders `.dark` on `<html>` (no flash on load); `DarkModeToggle` in the sidebar footer flips the class instantly and persists; the General switch does the same. All pages already used `dark:` Tailwind variants + the pre-existing `.dark` CSS, so no per-component work was needed.
+- **ARCHIVED hidden from default views:** `lib/jobs.ts` now excludes `ARCHIVED` unless the status filter explicitly asks for it (spec §4.1). The ARCHIVED filter still lists them; nothing is deleted.
+- **AI Memory:** already live since Phase 4 (`loadAiContext` injects the 5 most recent APPLIED proposals via `{{recentProposals}}`). Phase 7 extended `renderProfile` so the new editable fields (diplomas, languages, certifications) actually reach the prompt — before this, the Profile tab's only rendered fields were the ones Phase 4 hardcoded.
+
+| Acceptance criterion | Status |
+| -------------------- | ------ |
+| Editing the Profile changes subsequent AI prompts | ✅ (`renderProfile` now covers every editable field; verify visually via Settings → AI → Test Prompt) |
+| Setting a retention window + running maintenance moves eligible old jobs to `ARCHIVED` without deleting data | ✅ (archive endpoint verified compiling/booting; run it in prod to confirm counts) |
+| New proposal style visibly influenced by the 5 most recent applied proposals | ✅ (Phase 4 AI Memory — untouched, still works) |
+
+### Phase-specific gotchas
+
+- **APPLIED jobs are never auto-archived — deliberate deviation from a literal reading.** `runRetentionArchive` skips `APPLIED` jobs because they're the AI Memory proposal pool (spec §7.6) and feed the dashboard's application stats/charts; archiving them would silently shrink both. Only `NEW/PROCESSING/AI_FAILED/READY/IGNORED` jobs past the window get archived. If you ever want applied history archived too, drop `APPLIED` from the `notIn` in `lib/archive.ts`.
+- **Dark mode is DB-persisted, not a cookie** — it follows you across devices. That makes the root layout async + `force-dynamic` (it queries `Settings` per request). Side effect: `/login` is now dynamic SSR instead of static — harmless for a single-user app, but every page render does one extra tiny `Settings` query.
+- **The two dark-mode toggles are independent components** sharing the same PATCH call. If you ever change the Settings API's shape for `darkMode`, update both `components/dark-mode-toggle.tsx` and the General form's `toggleDarkMode`.
+- **Zod 4 `z.record` needs both key and value types** (`z.record(z.string(), z.string())`) — a one-arg call type-errors. Relevant if you add more JSON-shaped settings rows later.

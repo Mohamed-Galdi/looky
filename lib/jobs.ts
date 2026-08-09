@@ -14,7 +14,9 @@ export async function listJobs(params: ListJobsParams) {
   const { status, platform, minAiScore, search, page, pageSize } = params;
 
   const where: Prisma.JobWhereInput = {
-    ...(status ? { status: status as Prisma.JobWhereInput["status"] } : {}),
+    // ARCHIVED is hidden from default views (spec §4.1) — only visible when
+    // explicitly chosen via the status filter.
+    ...(status ? { status: status as Prisma.JobWhereInput["status"] } : { status: { not: "ARCHIVED" } }),
     ...(platform ? { platform } : {}),
     ...(typeof minAiScore === "number" ? { aiScore: { gte: minAiScore } } : {}),
     ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),

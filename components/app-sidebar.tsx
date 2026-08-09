@@ -17,6 +17,7 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
+import { DarkModeToggle } from "@/components/dark-mode-toggle";
 
 const navItems = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
@@ -59,6 +60,7 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter>
+        <DarkModeToggle />
         <Button variant="ghost" className="w-full justify-start" onClick={handleLogout}>
           <LogOut />
           Sign out

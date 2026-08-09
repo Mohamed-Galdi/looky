@@ -96,10 +96,16 @@ export function renderProfile(profile: PromptProfileLike | null | undefined): st
   if (skills) parts.push(`Skills: ${skills}`);
   const education = jsonList(profile.education, ["degree", "institution", "year"]);
   if (education) parts.push(`Education:\n${education}`);
+  const diplomas = jsonList(profile.diplomas, ["title", "institution", "year"]);
+  if (diplomas) parts.push(`Diplomas:\n${diplomas}`);
   const experience = jsonList(profile.experience, ["title", "company", "period", "description"]);
   if (experience) parts.push(`Experience:\n${experience}`);
   const projects = jsonList(profile.projects, ["name", "description", "link"]);
   if (projects) parts.push(`Projects:\n${projects}`);
+  const languages = jsonList(profile.languages, ["language", "level"]);
+  if (languages) parts.push(`Languages:\n${languages}`);
+  const certifications = jsonList(profile.certifications, ["name", "issuer", "year"]);
+  if (certifications) parts.push(`Certifications:\n${certifications}`);
   if (profile.github) parts.push(`GitHub: ${profile.github}`);
   if (profile.portfolio) parts.push(`Portfolio: ${profile.portfolio}`);
   if (profile.linkedin) parts.push(`LinkedIn: ${profile.linkedin}`);
