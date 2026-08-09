@@ -266,3 +266,64 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how t
 - Deterministic seed ids (`seed-<slug>`) make seeding idempotent; deleting a seeded row is permanent (re-seed only re-creates it if the row is gone).
 - Verification used a fixture feed under `public/test-feeds/` (dev server picked up edits without restart) plus throwaway scripts; all deleted afterwards and the DB left clean (0 leftover `phase3test` jobs/feeds, Laravel weight restored to 30, no `Zebra` rule). The user's own feeds/jobs were untouched — only `lastSeenAt` was bumped on them by the two cron runs, which is normal behaviour.
 - `feedsProcessed` was 3 (not 1) during the test because the user's real feeds are enabled — per-feed isolation still works, and the per-platform assertions were scoped to the disposable `phase3test` platform.
+
+---
+
+## Phase 4 — AI Pipeline — ✅ Done (local, migration applied to live Neon)
+
+**Objective:** score qualifying jobs with AI, generate summary/proposal/reasoning, and store the full conversation chain.
+
+### What was done
+
+- **Schema** (`prisma/schema.prisma`):
+  - `AiRun` model per spec §4.2: `jobId` (FK, `onDelete: Cascade`), `model`, `promptSystem`/`promptUser` (full prompt text), `rawResponse`, `parsedSummary/Proposal/Reasoning/Score`, `success`, `errorMessage`, `latencyMs`, `createdAt`. Indexed on `jobId`.
+  - Migration `20260808210600_add_ai_run` — **created and applied** to the live Neon DB.
+- **`lib/ai/`**:
+  - `schema.ts` — Zod `aiResponseSchema` (`ai_score` 0–100, `summary`/`reasoning`/`proposal`). Score accepts number *or* numeric string (free models do this), clamps out-of-range numerics to 0–100 rather than failing the run.
+  - `prompts.ts` — `buildSystemPrompt`/`buildUserPrompt` + `renderProfile`. The system prompt is an editable template (default from spec §7.2) with `{{profile}}`, `{{recentProposals}}`, `{{feedPromptOverride}}`, `{{summaryInstructions}}`, `{{proposalInstructions}}` placeholders — the last two are fed by `Settings.summaryPrompt`/`proposalPrompt` so you can tune one section without rewriting the whole prompt.
+  - `client.ts` — OpenRouter wrapper (`callOpenRouter`) + `extractJson` (raw JSON → markdown-fenced → first `{…}` span, the last-resort for trailing-garbage output).
+  - `pipeline.ts` — `loadAiContext()` (Settings + Profile + 5 most-recent APPLIED proposals for AI Memory §7.6), `runPrompt()` (primary → fallback, shared with Test Prompt), and `processJobWithAi(jobId)`: builds prompts, calls, retries once on the fallback model, persists **one `AiRun` per attempt** (so a failed primary + successful fallback = two rows), then sets the job `READY` with the parsed fields (or `AI_FAILED`). Never throws — the cron route depends on that.
+- **`/api/cron/check` updated**: new jobs above `keywordThreshold` are sent through the AI pipeline inline, capped at `Settings.maxJobsPerCheck` per run (jobs beyond the cap stay `NEW` and are picked up next check). Response now includes `jobsAiProcessed` and `jobsAiFailed`.
+- **API routes**:
+  - `POST /api/jobs/:id/regenerate` — re-runs the pipeline for one job (404 on unknown, returns `{ result, job }` incl. recent `aiRuns`).
+  - `GET/PATCH /api/settings` — single `Settings`+`Profile` rows; PATCH validates and normalizes (empty string → null for prompts/models, `openRouterApiKey` only updates when non-empty). Secrets are never returned — only `openRouterApiKeyConfigured`/`telegramBotTokenConfigured`/`telegramChatIdConfigured` booleans.
+  - `POST /api/settings/test-prompt` — runs the current prompts against a pasted sample description and returns the parsed JSON. **No `Job`/`AiRun` rows created** (verified).
+  - `PATCH /api/jobs/:id` — now also accepts an optional `proposal` for draft editing (proposals are drafts, per §9.4).
+- **UI**:
+  - Settings → AI tab (`components/settings/ai-settings-form.tsx`): API key (masked, "leave blank to keep"), model, fallback model, temperature, max tokens, keyword threshold, system/summary/proposal prompts, Save, and a **Test Prompt** panel that shows the parsed JSON + model + latency inline.
+  - Job Details (`app/(dashboard)/jobs/[id]/page.tsx` + `components/jobs/job-detail-actions.tsx`): AI Summary, Why this scored high, editable Generated Proposal (save draft), Mark Applied / Mark Ignored, Regenerate Proposal, AI_FAILED banner (shows the stored error), PROCESSING note, and a compact **AI run history** list (model, date, score, latency, success/fail, error).
+- `npm run lint`, `npx tsc --noEmit`, and `npm run build` all pass.
+
+### Acceptance criteria status
+
+| Criterion | Status |
+| --------- | ------ |
+| Job above keyword threshold → `READY` + populated `aiScore/summary/reasoning/proposal` in one cycle | ✅ verified end-to-end with a mocked OpenRouter response (primary model 429 → fallback succeeded, job ended `READY` with all fields) |
+| Killing the API key → `AI_FAILED` with stored error, no crash, no stuck `PROCESSING` | ✅ verified (no key: `AI_FAILED` + `AiRun.errorMessage = "No OpenRouter API key configured"`, cron run continued) |
+| Regenerate creates a new `AiRun` without deleting the previous one | ✅ verified (2 runs → 4 `AiRun` rows total; history preserved) |
+| Test Prompt returns parsed JSON without creating `Job`/`AiRun` rows | ✅ verified via endpoint + zero new rows in DB |
+| Fallback retry writes a failed primary attempt AND a successful fallback attempt | ✅ verified (2 rows: `success:false` + `success:true`) |
+| Response JSON parsing handles fenced/prefixed/trailing-text output | ✅ verified (4 sample shapes parsed correctly) |
+
+### How to test locally
+
+1. `npm run dev`, log in with **`looky-admin`**.
+2. **Settings → AI**: paste an OpenRouter API key (or set `OPENROUTER_API_KEY` in `.env`), Save. Paste a sample job description into **Test Prompt** and run it — parsed JSON + model + latency appear inline.
+3. **Settings → AI**: edit the System Prompt / Proposal Prompt / Summary Prompt and re-run Test Prompt — the output reflects the changes (and nothing is persisted).
+4. Trigger a check (`curl -X POST http://localhost:3000/api/cron/check -H "Authorization: Bearer <CRON_SECRET>"`). New above-threshold jobs move `NEW → READY` with a real AI score/summary/reasoning/proposal; below-threshold ones stay `IGNORED (low_score)`; a missing/bad key leaves jobs `AI_FAILED` with a readable error.
+5. Open **Jobs**, click a `READY` job → AI Summary / Why this scored high / editable proposal. **Regenerate Proposal** re-runs the AI call; the old run stays visible in **AI run history**.
+6. With no API key configured, regenerate a job → `AI_FAILED` banner shows "No OpenRouter API key configured".
+
+### Deployment notes (pending)
+
+- Set `OPENROUTER_API_KEY` (or the user enters it in Settings → AI — Settings takes precedence, falls back to env). Free-model roster rotates: confirm the current `:free` models before setting `aiModel`/`aiFallbackModel`.
+- The migration is already applied to Neon (nothing to run). Fresh environments: `npx prisma migrate deploy` then `npx prisma db seed`.
+
+### Remarks / gotchas
+
+- **No real OpenRouter key was available during verification** — the `READY` path was proven with a mocked HTTP response (global `fetch` override) and the failure paths against the real endpoint. First real run needs the key configured.
+- **`maxJobsPerCheck` runs AI inline**, sequentially, inside the cron function (matching the spec flowchart). Worst case 10 calls × ~10–30s can approach Vercel's 300s fluid-compute limit; free models are usually well under that. If it ever exceeds, lower `maxJobsPerCheck`.
+- **`ai_score` coercion:** string scores ("82") parse; out-of-range numerics clamp to 0–100 instead of failing the whole run (deliberate leniency). Only non-numeric/NaN scores are rejected and trigger the fallback.
+- **Empty-string semantics on `PATCH /api/settings`:** the API key field only updates when non-empty (clearing it is a future nicety); prompts/models with an empty string become `null` (which means "use the default template" for the system prompt).
+- **Settings UI keys:** stored key is never echoed back — the form shows a "Configured" badge and a blank password field whose value is ignored unless filled.
+- **Testing side effect on real data:** a real upwork job that crossed the keyword threshold during the cron verification is now `status: AI_FAILED` with the stored error "No OpenRouter API key configured" — the correct pipeline output given no key. Once a key is set, clicking **Regenerate Proposal** on it fixes it to `READY`. All other test data (disposable feeds/jobs/AiRuns) was deleted; the user's feeds/jobs were left as-is.

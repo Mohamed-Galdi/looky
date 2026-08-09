@@ -1,6 +1,6 @@
 // Looky — Prisma schema
 // Phase 0: Settings + Profile. Phase 1 adds Feed + Job. Phase 3 adds
-// ScoringRule. AiRun arrives with its own migration in Phase 4.
+// ScoringRule. Phase 4 adds AiRun (the full AI audit trail).
 
 datasource db {
   provider = "postgresql"
@@ -57,10 +57,33 @@ model Job {
   notified        Boolean   @default(false)
   appliedAt       DateTime?
   createdAt       DateTime  @default(now())
+  aiRuns          AiRun[]
 
   @@index([feedId, externalId])
   @@index([feedId, titleNormalized, publishedAt])
   @@index([status])
+}
+
+// Full audit trail for every AI call — see Architecture spec §7.5. One row per
+// attempt (success or failure), so Regenerate never destroys history.
+model AiRun {
+  id              String   @id @default(cuid())
+  jobId           String
+  job             Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  model           String // e.g. "deepseek/deepseek-r1:free"
+  promptSystem    String   @db.Text
+  promptUser      String   @db.Text
+  rawResponse     String?  @db.Text // raw JSON/text returned by OpenRouter
+  parsedSummary   String?  @db.Text
+  parsedProposal  String?  @db.Text
+  parsedReasoning String?  @db.Text
+  parsedScore     Int?
+  success         Boolean
+  errorMessage    String?
+  latencyMs       Int?
+  createdAt       DateTime @default(now())
+
+  @@index([jobId])
 }
 
 model ScoringRule {

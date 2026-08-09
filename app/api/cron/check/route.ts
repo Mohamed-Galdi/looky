@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Feed, ScoringRule } from "@prisma/client";
+import type { Feed, Job, ScoringRule } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { loadFeed } from "@/lib/rss/fetcher";
 import { matchExistingJob, normalizeTitle } from "@/lib/dedupe/matcher";
 import { scoreJob } from "@/lib/scoring/engine";
+import { processJobWithAi } from "@/lib/ai/pipeline";
 import type { RssItem } from "@/lib/rss/parser";
 
 const DEFAULT_KEYWORD_THRESHOLD = 30;
+const DEFAULT_MAX_JOBS_PER_CHECK = 10;
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -34,6 +36,7 @@ export async function POST(request: NextRequest) {
   ]);
   const scoringRules = rules as ScoringRule[];
   const keywordThreshold = settings?.keywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
+  const maxJobsPerCheck = settings?.maxJobsPerCheck ?? DEFAULT_MAX_JOBS_PER_CHECK;
 
   const now = new Date();
   const errors: RunError[] = [];
@@ -41,6 +44,9 @@ export async function POST(request: NextRequest) {
   let jobsCreated = 0;
   let jobsDuplicated = 0;
   let jobsIgnored = 0;
+  let jobsAiProcessed = 0;
+  let jobsAiFailed = 0;
+  let aiBudget = maxJobsPerCheck;
 
   for (const feed of feeds) {
     try {
@@ -52,10 +58,24 @@ export async function POST(request: NextRequest) {
         const existing = await matchExistingJob(feed.id, item);
         if (existing) {
           duplicated += 1;
-        } else {
-          const ignored = await createJob(feed, item, scoringRules, keywordThreshold);
-          created += 1;
-          if (ignored) jobsIgnored += 1;
+          continue;
+        }
+
+        const job = await createJob(feed, item, scoringRules, keywordThreshold);
+        created += 1;
+
+        if (job.status === "IGNORED") {
+          jobsIgnored += 1;
+          continue;
+        }
+
+        // Above the keyword threshold → AI pipeline, capped per run. Jobs beyond
+        // the cap stay NEW and are picked up on the next check.
+        if (aiBudget > 0) {
+          aiBudget -= 1;
+          const result = await processJobWithAi(job.id);
+          jobsAiProcessed += 1;
+          if (!result.ok) jobsAiFailed += 1;
         }
       }
 
@@ -84,6 +104,8 @@ export async function POST(request: NextRequest) {
     jobsCreated,
     jobsDuplicated,
     jobsIgnored,
+    jobsAiProcessed,
+    jobsAiFailed,
     errors,
   });
 }
@@ -93,14 +115,14 @@ async function createJob(
   item: RssItem,
   rules: ScoringRule[],
   keywordThreshold: number
-): Promise<boolean> {
+): Promise<Job> {
   const keywordScore = scoreJob(
     { title: item.title, description: item.description },
     rules
   );
   const belowThreshold = keywordScore < keywordThreshold;
 
-  await prisma.job.create({
+  return prisma.job.create({
     data: {
       feedId: feed.id,
       platform: feed.platform,
@@ -116,6 +138,4 @@ async function createJob(
       ignoreReason: belowThreshold ? "low_score" : null,
     },
   });
-
-  return belowThreshold;
 }

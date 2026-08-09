@@ -4,7 +4,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 
 const jobPatchSchema = z.object({
-  status: z.enum(["APPLIED", "IGNORED"]),
+  status: z.enum(["APPLIED", "IGNORED"]).optional(),
+  proposal: z.string().optional(), // draft edit — proposals are drafts, not final copy
 });
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -15,15 +16,16 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   }
 
-  const { status } = parsed.data;
+  const { status, proposal } = parsed.data;
 
   try {
     const job = await prisma.job.update({
       where: { id },
       data: {
-        status,
+        ...(status ? { status } : {}),
         ...(status === "APPLIED" ? { appliedAt: new Date() } : {}),
         ...(status === "IGNORED" ? { ignoreReason: "manual" } : {}),
+        ...(proposal !== undefined ? { proposal } : {}),
       },
     });
     return NextResponse.json({ job });
