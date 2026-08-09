@@ -6,10 +6,11 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how i
 
 ## Current status
 
-- **Phases 0–4 complete and verified.** Phases 5–7 in [roadmap.md](roadmap.md) remain.
-- **Live in production:** https://looky-jobs.vercel.app (Vercel, branch `main`, auto-deploys on push).
+- **Phases 0–6 complete and verified.** Phase 7 (Profile editor, General tab, retention, dark mode) in [roadmap.md](roadmap.md) remains.
+- **Live in production:** https://looky-jobs.vercel.app (Vercel, branch `main`, auto-deploys on push). `NEXT_PUBLIC_APP_URL` is set there — the "Open in Looky" deep link in Telegram messages is correct.
 - **Scheduled check running:** GitHub Actions "Check feeds" workflow runs every 10 min → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsAiProcessed":N,...}`.
 - **AI pipeline live:** new above-threshold jobs are AI-scored on ingest (primary `openai/gpt-oss-20b:free`, fallback `nvidia/nemotron-3-super-120b-a12b:free`). All 18 jobs previously stuck `AI_FAILED` were reprocessed to `READY`.
+- **Telegram live:** test notification delivered end-to-end to a private chat. Bot token/chat ID live in the Settings row (survives redeploys, no env vars needed in prod).
 
 ## Testing any phase locally
 
@@ -29,6 +30,7 @@ Shared steps; per-phase sections below only add phase-specific steps.
 | `CRON_SECRET` | `'…'` (quotes ok locally) | plain value, no quotes | **secret** `CRON_SECRET` |
 | `OPENROUTER_API_KEY` | key | key (Settings → AI value takes precedence) | — |
 | `APP_URL` | — | — | **variable** `APP_URL` = `https://looky-jobs.vercel.app` (no trailing slash) |
+| `NEXT_PUBLIC_APP_URL` | `http://localhost:3000` | `https://looky-jobs.vercel.app` (no trailing slash) | — |
 | `DATABASE_URL` / `DIRECT_URL` | Neon pooled/direct | from Neon | — |
 
 `CRON_SECRET` must match **byte-for-byte** across local/Vercel/GitHub — the cron endpoint compares the bearer token directly.
@@ -140,3 +142,29 @@ Shared steps; per-phase sections below only add phase-specific steps.
 - `maxJobsPerCheck` runs AI inline and sequentially; worst case (10 calls × 10–30s) approaches Vercel's 300s limit. Lower the setting if a run ever times out.
 - Settings API key field only updates when non-empty; clearing it is a future nicety.
 - The DB `Settings` row wins over code defaults for models — change models via **Settings → AI**.
+
+## Phase 6 — Telegram Notifications — ✅ Done & deployed
+
+**Objective:** get pinged the moment a high-scoring job appears.
+
+- **`lib/telegram/`:** `formatter.ts` (MarkdownV2 escape helpers + `formatJobNotification` per spec §10 — bold title/company, ~200-char summary, "Open in Looky" + "Original listing" links), `client.ts` (`resolveTelegramConfig`: Settings row wins, env vars as bootstrap fallback; `sendTelegramMessage` with `parse_mode: MarkdownV2`), `notify.ts` (`maybeNotifyJob`).
+- **`maybeNotifyJob` guard:** skips when `aiScore` is null, already `notified`, below `telegramThreshold`, or Telegram unconfigured. Atomically claims via `updateMany({ notified: false })` so a concurrent check can't double-send; on send failure it **releases the claim** (`notified: false`) so the next check retries instead of silently dropping the job.
+- **Cron:** `/api/cron/check` calls `maybeNotifyJob` after each successful AI run; response gains `jobsNotified`.
+- **Regenerate:** `/api/jobs/:id/regenerate` also notifies if a regenerated job first crosses the threshold.
+- **API:** `POST /api/telegram/test` — no DB writes, returns a MarkdownV2 test message.
+- **UI:** Settings → Telegram tab (bot token + chat ID as "leave blank to keep" password/plain inputs with configured badges, threshold, Send test notification button). Settings API already accepted `telegramBotToken`/`telegramChatId`/`telegramThreshold` — only the UI was missing.
+
+| Acceptance criterion | Status |
+| -------------------- | ------ |
+| Job crossing `telegramThreshold` first time → exactly one message | ✅ (atomic `notified` claim + release-on-failure) |
+| Re-running check on same job does not re-send | ✅ (`notified: true` short-circuits) |
+| "Open in Looky" deep-links to `/jobs/:id` | ✅ (`NEXT_PUBLIC_APP_URL`/`APP_URL` fallback `localhost:3000`) |
+
+**Production follow-up (real data):** test notification delivered successfully to the private chat. Production Telegram config lives in the **Settings → Telegram** row — no redeploy needed if you change token/chat ID there. If the token was ever shared in plaintext (e.g. pasted into a chat), rotate it via @BotFather → `/revoke` and update the Settings row.
+
+> **Note:** Phase 5 (full Job Details) was implemented together with Phase 4's UI work — the detail page, Mark Applied/Ignored, AI run history, and AI_FAILED/PROCESSING states were all already live before this phase. Phase 6 therefore added no schema changes.
+
+### Phase-specific gotchas
+
+- **MarkdownV2 is strict about reserved characters.** Telegram 400s on the *first* unescaped `.` `-` `(` `)` etc. in plain text and doesn't say what comes after, so fix them all at once — every literal (static + dynamic) in a message must be escaped, while link URLs only need `)` and `\` escaped. See `lib/telegram/formatter.ts`. Live failure: test notification 400'd on `Character '.' is reserved`.
+- **`maybeNotifyJob` fires even on `regenerate`** — a regenerated job that first crosses the threshold pings once. That's intended (spec §10: "the moment it's first reached"), but be aware a manual "Regenerate" on an old `APPLIED` job won't re-send since `notified` is already `true`.

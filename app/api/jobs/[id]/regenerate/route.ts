@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/prisma";
 import { processJobWithAi } from "@/lib/ai/pipeline";
+import { maybeNotifyJob } from "@/lib/telegram/notify";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,9 @@ export async function POST(
   }
 
   const result = await processJobWithAi(id);
+
+  // A regenerated job crossing telegramThreshold for the first time also pings.
+  const notify = await maybeNotifyJob(id);
   const updated = await prisma.job.findUnique({
     where: { id },
     include: {
@@ -26,5 +30,5 @@ export async function POST(
     },
   });
 
-  return NextResponse.json({ result, job: updated });
+  return NextResponse.json({ result, notify, job: updated });
 }

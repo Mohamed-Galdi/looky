@@ -5,6 +5,7 @@ import { loadFeed } from "@/lib/rss/fetcher";
 import { matchExistingJob, normalizeTitle } from "@/lib/dedupe/matcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
+import { maybeNotifyJob } from "@/lib/telegram/notify";
 import type { RssItem } from "@/lib/rss/parser";
 
 const DEFAULT_KEYWORD_THRESHOLD = 30;
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
   let jobsIgnored = 0;
   let jobsAiProcessed = 0;
   let jobsAiFailed = 0;
+  let jobsNotified = 0;
   let aiBudget = maxJobsPerCheck;
 
   for (const feed of feeds) {
@@ -76,6 +78,9 @@ export async function POST(request: NextRequest) {
           const result = await processJobWithAi(job.id);
           jobsAiProcessed += 1;
           if (!result.ok) jobsAiFailed += 1;
+          // First time a job's AI score crosses telegramThreshold → ping.
+          const notify = await maybeNotifyJob(job.id);
+          if (notify.sent) jobsNotified += 1;
         }
       }
 
@@ -106,6 +111,7 @@ export async function POST(request: NextRequest) {
     jobsIgnored,
     jobsAiProcessed,
     jobsAiFailed,
+    jobsNotified,
     errors,
   });
 }
