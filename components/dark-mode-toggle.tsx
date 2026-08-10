@@ -30,9 +30,8 @@ export function DarkModeToggle() {
   }
 
   return (
-    <Button variant="ghost" className="w-full justify-start" onClick={toggle}>
+    <Button variant="ghost" className="px-2" onClick={toggle} aria-label={dark ? "Light mode" : "Dark mode"}>
       {dark ? <Sun /> : <Moon />}
-      {dark ? "Light mode" : "Dark mode"}
     </Button>
   );
 }
