@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 export default async function ScoringSettingsPage() {
   const [rules, settings] = await Promise.all([
     prisma.scoringRule.findMany({
-      orderBy: [{ keyword: "asc" }, { createdAt: "asc" }],
+      orderBy: [{ weight: "desc" }, { keyword: "asc" }],
     }),
     prisma.settings.findUnique({ where: { id: 1 } }),
   ]);

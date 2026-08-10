@@ -12,12 +12,10 @@ const profilePatchSchema = z.object({
   aboutMe: z.string().nullable().optional(),
   careerSummary: z.string().nullable().optional(),
   education: z.array(row).nullable().optional(),
-  diplomas: z.array(row).nullable().optional(),
   experience: z.array(row).nullable().optional(),
   projects: z.array(row).nullable().optional(),
   skills: z.array(z.string()).nullable().optional(),
   languages: z.array(row).nullable().optional(),
-  certifications: z.array(row).nullable().optional(),
   github: z.string().nullable().optional(),
   portfolio: z.string().nullable().optional(),
   linkedin: z.string().nullable().optional(),
@@ -61,7 +59,7 @@ export async function PATCH(request: NextRequest) {
     const normalized = normalizeText(input[key]);
     if (normalized !== undefined) data[key] = normalized;
   }
-  for (const key of ["education", "diplomas", "experience", "projects", "languages", "certifications"] as const) {
+  for (const key of ["education", "experience", "projects", "languages"] as const) {
     const normalized = normalizeList(input[key]);
     if (normalized !== undefined) data[key] = normalized;
   }

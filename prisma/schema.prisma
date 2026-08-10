@@ -100,12 +100,10 @@ model Profile {
   aboutMe        String?  @db.Text
   careerSummary  String?  @db.Text
   education      Json?    // [{ degree, institution, year }]
-  diplomas       Json?
   experience     Json?    // [{ title, company, period, description }]
   projects       Json?    // [{ name, description, link? }]
   skills         Json?    // string[]
   languages      Json?    // [{ language, level }]
-  certifications Json?
   github         String?
   portfolio      String?
   linkedin       String?
