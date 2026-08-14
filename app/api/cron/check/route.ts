@@ -48,6 +48,7 @@ export async function POST(request: NextRequest) {
   let jobsAiProcessed = 0;
   let jobsAiFailed = 0;
   let jobsNotified = 0;
+  let jobsBackfilled = 0;
   let aiBudget = maxJobsPerCheck;
 
   for (const feed of feeds) {
@@ -81,6 +82,7 @@ export async function POST(request: NextRequest) {
           // First time a job's AI score crosses telegramThreshold → ping.
           const notify = await maybeNotifyJob(job.id);
           if (notify.sent) jobsNotified += 1;
+          else if (notify.error) console.error(`[cron/check] notify job ${job.id}: ${notify.error}`);
         }
       }
 
@@ -103,6 +105,32 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // Backfill notifications: jobs that crossed telegramThreshold but never got
+  // pinged — e.g. scored before Telegram was configured, or a send that failed
+  // and was released (notify.ts keeps `notified: false` on failure). Those jobs
+  // are dedup'd as duplicates on later checks, so they'd otherwise never be
+  // re-evaluated. `maybeNotifyJob`'s atomic claim keeps this exactly-once.
+  try {
+    const telegramThreshold = settings?.telegramThreshold ?? 70;
+    const backlog = await prisma.job.findMany({
+      where: {
+        notified: false,
+        status: { in: ["NEW", "READY", "APPLIED"] },
+        aiScore: { not: null, gte: telegramThreshold },
+      },
+      orderBy: { firstSeenAt: "asc" },
+      take: 10,
+      select: { id: true },
+    });
+    for (const { id } of backlog) {
+      const notify = await maybeNotifyJob(id);
+      if (notify.sent) jobsBackfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+  } catch (error) {
+    console.error("[cron/check] notification backfill failed:", error);
+  }
+
   return NextResponse.json({
     ok: errors.length === 0,
     feedsProcessed,
@@ -112,6 +140,7 @@ export async function POST(request: NextRequest) {
     jobsAiProcessed,
     jobsAiFailed,
     jobsNotified,
+    jobsBackfilled,
     errors,
   });
 }
