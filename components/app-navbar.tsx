@@ -3,7 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, ListFilter, LogOut, Settings } from "lucide-react";
+import { BookOpen, LayoutDashboard, ListFilter, LogOut, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { DarkModeToggle } from "@/components/dark-mode-toggle";
@@ -12,6 +12,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 const navItems = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { title: "Jobs", href: "/jobs", icon: ListFilter },
+  { title: "Docs", href: "/docs", icon: BookOpen },
 ];
 
 export function AppNavbar() {
