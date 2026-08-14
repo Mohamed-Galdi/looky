@@ -79,7 +79,8 @@ export function JobDetailActions({ jobId, status, proposal }: JobDetailActionsPr
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           rows={10}
-          className="font-mono text-xs"
+          dir="auto"
+          className="text-sm [unicode-bidi:plaintext]"
           placeholder="Proposals are drafts — edit freely, then save."
         />
         {draftChanged && (

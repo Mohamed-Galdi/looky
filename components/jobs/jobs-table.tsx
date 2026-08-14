@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import type { JobStatus } from "@prisma/client";
 import {
   Bell,
@@ -67,8 +66,6 @@ interface JobsTableProps {
 const ALL_STATUSES: JobStatus[] = ["NEW", "PROCESSING", "AI_FAILED", "READY", "APPLIED", "IGNORED", "ARCHIVED"];
 
 export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, timezone }: JobsTableProps) {
-  const router = useRouter();
-
   const [jobs, setJobs] = useState(initialJobs);
   const [total, setTotal] = useState(initialTotal);
   const [page, setPage] = useState(1);
@@ -247,12 +244,12 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
                   <TableRow
                     key={job.id}
                     className="cursor-pointer"
-                    onClick={() => router.push(`/jobs/${job.id}`)}
+                    onClick={() => window.open(`/jobs/${job.id}`, "_blank", "noopener,noreferrer")}
                   >
                     <TableCell className="whitespace-nowrap font-medium">
                       {job.feed?.name ?? job.platform}
                     </TableCell>
-                    <TableCell className="max-w-96 truncate">{job.title}</TableCell>
+                    <TableCell className="max-w-96 truncate" dir="auto">{job.title}</TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {dateFmt.format(new Date(job.publishedAt))}
                     </TableCell>

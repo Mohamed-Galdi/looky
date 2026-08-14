@@ -27,7 +27,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
   const isFailed = job.status === "AI_FAILED";
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
+    <div className="w-full max-w-6xl space-y-6">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
         <Link href="/jobs">
           <ArrowLeft />
@@ -42,7 +42,7 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
             {job.feed?.name ?? job.platform}
           </span>
         </div>
-        <h1 className="text-2xl font-semibold tracking-tight">{job.title}</h1>
+        <h1 dir="auto" className="text-2xl font-semibold tracking-tight break-words">{job.title}</h1>
         <p className="text-sm text-muted-foreground">
           Published {formatDate(job.publishedAt)} · Checked {formatDate(job.lastSeenAt)}
         </p>
@@ -76,7 +76,10 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
         <>
           <section className="space-y-1">
             <h2 className="text-sm font-medium">Original Description</h2>
-            <div className="prose prose-sm max-w-none whitespace-pre-wrap text-sm text-muted-foreground">
+            <div
+              dir="auto"
+              className="prose prose-sm max-w-none whitespace-pre-wrap text-sm text-muted-foreground break-words [unicode-bidi:plaintext]"
+            >
               {job.description}
             </div>
           </section>
@@ -84,14 +87,21 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
           {job.summary !== null && (
             <section className="space-y-1">
               <h2 className="text-sm font-medium">AI Summary</h2>
-              <p className="whitespace-pre-wrap text-sm">{job.summary}</p>
+              <p dir="auto" className="whitespace-pre-wrap text-sm break-words [unicode-bidi:plaintext]">
+                {job.summary}
+              </p>
             </section>
           )}
 
           {job.reasoning !== null && (
             <section className="space-y-1">
               <h2 className="text-sm font-medium">Why this scored high</h2>
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">{job.reasoning}</p>
+              <p
+                dir="auto"
+                className="whitespace-pre-wrap text-sm text-muted-foreground break-words [unicode-bidi:plaintext]"
+              >
+                {job.reasoning}
+              </p>
             </section>
           )}
         </>
