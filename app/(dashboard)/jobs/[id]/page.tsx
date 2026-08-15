@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
@@ -8,6 +9,12 @@ import { StatusBadge } from "@/components/jobs/status-badge";
 import { JobDetailActions } from "@/components/jobs/job-detail-actions";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const job = await prisma.job.findUnique({ where: { id }, select: { title: true } });
+  return { title: job?.title ?? "job" };
+}
 
 export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -21,6 +28,10 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
   });
 
   if (!job) notFound();
+
+  if (!job.viewedAt) {
+    await prisma.job.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+  }
 
   const latestRun = job.aiRuns[0];
   const isProcessing = job.status === "PROCESSING";

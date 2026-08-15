@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import type { Job } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { listJobs } from "@/lib/jobs";
 import { JobsTable, type JobsTableJob } from "@/components/jobs/jobs-table";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "jobs" };
 
 const PAGE_SIZE = 25;
 
@@ -53,6 +56,7 @@ function serializeJob(job: Job & { feed: { name: string } | null }): JobsTableJo
     status: job.status,
     notified: job.notified,
     appliedAt: job.appliedAt?.toISOString() ?? null,
+    viewedAt: job.viewedAt?.toISOString() ?? null,
     feed: job.feed,
   };
 }

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { CheckCircle2, Flame, Gauge, Inbox } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/dashboard/stat-card";
@@ -14,6 +15,8 @@ import {
 } from "@/lib/stats";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "dashboard" };
 
 export default async function DashboardPage() {
   const [overview, discovered, applications] = await Promise.all([

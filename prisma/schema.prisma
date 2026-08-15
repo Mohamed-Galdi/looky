@@ -56,6 +56,7 @@ model Job {
   ignoreReason    String? // "low_score" | "manual"
   notified        Boolean   @default(false)
   appliedAt       DateTime?
+  viewedAt        DateTime? // set when the detail page is opened — drives the unread/read inbox styling
   createdAt       DateTime  @default(now())
   aiRuns          AiRun[]
 

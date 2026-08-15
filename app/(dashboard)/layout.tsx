@@ -1,4 +1,12 @@
+import type { Metadata } from "next";
 import { AppNavbar } from "@/components/app-navbar";
+
+export const metadata: Metadata = {
+  title: {
+    default: "looky",
+    template: "looky | %s",
+  },
+};
 
 export default function DashboardLayout({
   children,

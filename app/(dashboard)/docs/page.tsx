@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { JobStatus } from "@prisma/client";
 import {
   Archive,
@@ -87,6 +88,8 @@ const PIPELINE_STEPS = [
     text: "Review the ready jobs, read the summary and proposal, then mark them applied or ignored.",
   },
 ];
+
+export const metadata: Metadata = { title: "docs" };
 
 export default function DocsPage() {
   return (

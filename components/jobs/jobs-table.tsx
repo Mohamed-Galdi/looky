@@ -52,6 +52,7 @@ export interface JobsTableJob {
   status: JobStatus;
   notified: boolean;
   appliedAt: string | null;
+  viewedAt: string | null;
   feed: { name: string } | null;
 }
 
@@ -143,6 +144,14 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
   useEffect(() => () => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
   }, []);
+
+  // Jobs open in a new tab, so refetch the current page when the user returns
+  // so newly-viewed jobs lose their unread styling (email-inbox behaviour).
+  useEffect(() => {
+    const onFocus = () => refresh({ page, status, platform, search });
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refresh, page, status, platform, search]);
 
   async function patchStatus(id: string, next: "APPLIED" | "IGNORED") {
     setPendingId(id);
@@ -240,16 +249,22 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
                   </TableCell>
                 </TableRow>
               ) : (
-                jobs.map((job) => (
+                jobs.map((job) => {
+                  const unread = job.viewedAt === null;
+                  return (
                   <TableRow
                     key={job.id}
-                    className="cursor-pointer"
+                    className={cn("cursor-pointer", unread && "bg-accent/40")}
                     onClick={() => window.open(`/jobs/${job.id}`, "_blank", "noopener,noreferrer")}
                   >
-                    <TableCell className="whitespace-nowrap font-medium">
+                    <TableCell className={cn("whitespace-nowrap font-medium", !unread && "text-muted-foreground")}>
                       {job.feed?.name ?? job.platform}
                     </TableCell>
-                    <TableCell className="max-w-96 truncate" dir="auto">{job.title}</TableCell>
+                    <TableCell className="max-w-96 truncate" dir="auto">
+                      <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>
+                        <span className={cn(unread && "font-semibold")}>{job.title}</span>
+                      </span>
+                    </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {dateFmt.format(new Date(job.publishedAt))}
                     </TableCell>
@@ -311,7 +326,8 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
                       </DropdownMenu>
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>
