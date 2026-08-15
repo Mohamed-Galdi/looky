@@ -13,6 +13,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { JobsTableJob } from "@/lib/jobs";
+import type { PlatformSlug } from "@/lib/platforms/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -40,38 +42,21 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "@/components/jobs/status-badge";
 
-export interface JobsTableJob {
-  id: string;
-  title: string;
-  platform: string;
-  url: string;
-  publishedAt: string;
-  lastSeenAt: string;
-  keywordScore: number;
-  aiScore: number | null;
-  status: JobStatus;
-  notified: boolean;
-  appliedAt: string | null;
-  viewedAt: string | null;
-  feed: { name: string } | null;
-}
-
 interface JobsTableProps {
+  platform: PlatformSlug;
   initialJobs: JobsTableJob[];
   initialTotal: number;
   pageSize: number;
-  platforms: { value: string; label: string }[];
   timezone: string;
 }
 
 const ALL_STATUSES: JobStatus[] = ["NEW", "PROCESSING", "AI_FAILED", "READY", "APPLIED", "IGNORED", "ARCHIVED"];
 
-export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, timezone }: JobsTableProps) {
+export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timezone }: JobsTableProps) {
   const [jobs, setJobs] = useState(initialJobs);
   const [total, setTotal] = useState(initialTotal);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>("");
-  const [platform, setPlatform] = useState<string>("");
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -82,7 +67,7 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
 
   const dateFmt = useMemo(
     () =>
-      new Intl.DateTimeFormat(undefined, {
+      new Intl.DateTimeFormat("en-US", {
         timeZone: timezone,
         month: "short",
         day: "numeric",
@@ -93,15 +78,15 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
   );
 
   const refresh = useCallback(
-    async (filters: { page: number; status: string; platform: string; search: string }) => {
+    async (filters: { page: number; status: string; search: string }) => {
       setLoading(true);
       setActionError(null);
       try {
         const params = new URLSearchParams();
+        params.set("platform", platform);
         params.set("page", String(filters.page));
         params.set("pageSize", String(pageSize));
         if (filters.status) params.set("status", filters.status);
-        if (filters.platform) params.set("platform", filters.platform);
         if (filters.search) params.set("search", filters.search);
 
         const res = await fetch(`/api/jobs?${params.toString()}`);
@@ -115,24 +100,22 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
         setLoading(false);
       }
     },
-    [pageSize]
+    [pageSize, platform]
   );
 
   const applyFilters = useCallback(
-    (next: { page?: number; status?: string; platform?: string; search?: string }) => {
+    (next: { page?: number; status?: string; search?: string }) => {
       const filters = {
         page: next.page ?? page,
         status: next.status ?? status,
-        platform: next.platform ?? platform,
         search: next.search ?? search,
       };
       setPage(filters.page);
       setStatus(filters.status);
-      setPlatform(filters.platform);
       setSearch(filters.search);
       refresh(filters);
     },
-    [page, status, platform, search, refresh]
+    [page, status, search, refresh]
   );
 
   const onSearchChange = (value: string) => {
@@ -148,22 +131,22 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
   // Jobs open in a new tab, so refetch the current page when the user returns
   // so newly-viewed jobs lose their unread styling (email-inbox behaviour).
   useEffect(() => {
-    const onFocus = () => refresh({ page, status, platform, search });
+    const onFocus = () => refresh({ page, status, search });
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refresh, page, status, platform, search]);
+  }, [refresh, page, status, search]);
 
   async function patchStatus(id: string, next: "APPLIED" | "IGNORED") {
     setPendingId(id);
     setActionError(null);
     try {
-      const res = await fetch(`/api/jobs/${id}`, {
+      const res = await fetch(`/api/jobs/${platform}/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status: next }),
       });
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      await refresh({ page, status, platform, search });
+      await refresh({ page, status, search });
     } catch {
       setActionError("Action failed. Try again.");
     } finally {
@@ -196,24 +179,11 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
             ))}
           </SelectContent>
         </Select>
-        <Select value={platform} onValueChange={(v) => applyFilters({ page: 1, platform: v })}>
-          <SelectTrigger className="w-44" aria-label="Filter by platform">
-            <SelectValue placeholder="All platforms" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="">All platforms</SelectItem>
-            {platforms.map((p) => (
-              <SelectItem key={p.value} value={p.value}>
-                {p.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {(status || platform || search) ? (
+        {status || search ? (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => applyFilters({ page: 1, status: "", platform: "", search: "" })}
+            onClick={() => applyFilters({ page: 1, status: "", search: "" })}
           >
             <X />
             Clear
@@ -229,8 +199,8 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Platform</TableHead>
                 <TableHead>Title</TableHead>
+                <TableHead>Details</TableHead>
                 <TableHead>Published</TableHead>
                 <TableHead>Checked</TableHead>
                 <TableHead className="text-right">Keyword</TableHead>
@@ -255,15 +225,15 @@ export function JobsTable({ initialJobs, initialTotal, pageSize, platforms, time
                   <TableRow
                     key={job.id}
                     className={cn("cursor-pointer", unread && "bg-accent/40")}
-                    onClick={() => window.open(`/jobs/${job.id}`, "_blank", "noopener,noreferrer")}
+                    onClick={() => window.open(`/jobs/${platform}/${job.id}`, "_blank", "noopener,noreferrer")}
                   >
-                    <TableCell className={cn("whitespace-nowrap font-medium", !unread && "text-muted-foreground")}>
-                      {job.feed?.name ?? job.platform}
-                    </TableCell>
                     <TableCell className="max-w-96 truncate" dir="auto">
                       <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>
                         <span className={cn(unread && "font-semibold")}>{job.title}</span>
                       </span>
+                    </TableCell>
+                    <TableCell className="max-w-44 truncate whitespace-nowrap text-muted-foreground">
+                      {job.meta ?? "—"}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {dateFmt.format(new Date(job.publishedAt))}

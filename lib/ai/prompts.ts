@@ -59,6 +59,9 @@ export interface PromptJobLike {
   company?: string | null;
   description: string;
   keywordScore: number;
+  // Optional platform-specific detail block (e.g. Upwork budget/skills/client
+  // signals + Vibeworker scores) appended to the user prompt as extra signal.
+  platformContext?: string;
 }
 
 function stringList(value: Prisma.JsonValue | null | undefined): string {
@@ -156,6 +159,7 @@ export function buildUserPrompt(job: PromptJobLike): string {
     `Platform: ${job.platform}`,
     `Company: ${job.company ?? "—"}`,
     `Keyword score: ${job.keywordScore}`,
+    ...(job.platformContext ? ["", "Job details:", job.platformContext] : []),
     "",
     "Description:",
     job.description,

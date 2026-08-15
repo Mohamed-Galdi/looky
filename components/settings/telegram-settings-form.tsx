@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 export interface TelegramSettingsData {
   telegramBotTokenConfigured: boolean;
   telegramChatIdConfigured: boolean;
-  telegramThreshold: number;
+  upworkTelegramThreshold: number;
+  baaeedTelegramThreshold: number;
 }
 
 interface TestResult {
@@ -43,7 +44,8 @@ export function TelegramSettingsForm({ initial }: TelegramSettingsFormProps) {
     const payload = {
       telegramBotToken: botToken.trim() || undefined,
       telegramChatId: chatId.trim() || undefined,
-      telegramThreshold: form.telegramThreshold,
+      upworkTelegramThreshold: form.upworkTelegramThreshold,
+      baaeedTelegramThreshold: form.baaeedTelegramThreshold,
     };
 
     try {
@@ -129,19 +131,36 @@ export function TelegramSettingsForm({ initial }: TelegramSettingsFormProps) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="telegram-threshold">Notification threshold</Label>
+          <Label htmlFor="telegram-threshold-upwork">Upwork notification threshold</Label>
           <Input
-            id="telegram-threshold"
+            id="telegram-threshold-upwork"
             type="number"
             min="0"
             max="100"
-            value={form.telegramThreshold}
-            onChange={(e) => setForm((prev) => ({ ...prev, telegramThreshold: Number(e.target.value) }))}
+            value={form.upworkTelegramThreshold}
+            onChange={(e) => setForm((prev) => ({ ...prev, upworkTelegramThreshold: Number(e.target.value) }))}
           />
           <p className="text-xs text-muted-foreground">
-            Minimum AI score before a job triggers a Telegram message.
+            Minimum AI score before an Upwork job triggers a Telegram message.
           </p>
         </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="telegram-threshold-baaeed">Baaeed notification threshold</Label>
+          <Input
+            id="telegram-threshold-baaeed"
+            type="number"
+            min="0"
+            max="100"
+            value={form.baaeedTelegramThreshold}
+            onChange={(e) => setForm((prev) => ({ ...prev, baaeedTelegramThreshold: Number(e.target.value) }))}
+          />
+          <p className="text-xs text-muted-foreground">
+            Minimum AI score before a Baaeed job triggers a Telegram message.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
           <span className={sectionLabel}>Status</span>
           <div className="flex flex-wrap items-center gap-2">

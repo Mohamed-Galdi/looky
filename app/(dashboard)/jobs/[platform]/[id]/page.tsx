@@ -3,6 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 import { prisma } from "@/lib/db/prisma";
+import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
+import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/jobs/status-badge";
@@ -10,37 +12,58 @@ import { JobDetailActions } from "@/components/jobs/job-detail-actions";
 
 export const dynamic = "force-dynamic";
 
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
-  const { id } = await params;
-  const job = await prisma.job.findUnique({ where: { id }, select: { title: true } });
+async function resolveRoute(ctx: { params: Promise<{ platform: string; id: string }> }) {
+  const { platform, id } = await ctx.params;
+  const slug = platform.toLowerCase();
+  return { platform: isPlatformSlug(slug) ? (slug as PlatformSlug) : null, id };
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ platform: string; id: string }>;
+}): Promise<Metadata> {
+  const { platform, id } = await resolveRoute({ params });
+  const job = platform ? await findJob(platform, id) : null;
   return { title: job?.title ?? "job" };
 }
 
-export default async function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function JobDetailPage({
+  params,
+}: {
+  params: Promise<{ platform: string; id: string }>;
+}) {
+  const { platform, id } = await resolveRoute({ params });
+  if (!platform) notFound();
 
-  const job = await prisma.job.findUnique({
-    where: { id },
-    include: {
-      feed: { select: { name: true, platform: true } },
-      aiRuns: { orderBy: { createdAt: "desc" } },
-    },
-  });
-
+  const job = await findJob(platform, id);
   if (!job) notFound();
 
   if (!job.viewedAt) {
-    await prisma.job.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    if (platform === "upwork") {
+      await prisma.upworkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    } else {
+      await prisma.baaeedJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    }
   }
 
-  const latestRun = job.aiRuns[0];
+  const [aiRuns] = await Promise.all([
+    prisma.aiRun.findMany({
+      where: { platform, jobId: id },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
+
+  const latestRun = aiRuns[0];
   const isProcessing = job.status === "PROCESSING";
   const isFailed = job.status === "AI_FAILED";
+
+  const originalUrl = jobUrl(job);
 
   return (
     <div className="w-full max-w-6xl space-y-6">
       <Button asChild variant="ghost" size="sm" className="-ml-2">
-        <Link href="/jobs">
+        <Link href={`/jobs?platform=${platform}`}>
           <ArrowLeft />
           Back to jobs
         </Link>
@@ -49,13 +72,14 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center gap-3">
           <StatusBadge status={job.status} />
-          <span className="text-sm font-medium text-muted-foreground">
-            {job.feed?.name ?? job.platform}
-          </span>
+          <Badge variant="outline">{platform === "upwork" ? "Upwork" : "Baaeed"}</Badge>
+          {platform === "baaeed" && "company" in job && job.company && (
+            <span className="text-sm font-medium text-muted-foreground">{job.company}</span>
+          )}
         </div>
         <h1 dir="auto" className="text-2xl font-semibold tracking-tight break-words">{job.title}</h1>
         <p className="text-sm text-muted-foreground">
-          Published {formatDate(job.publishedAt)} · Checked {formatDate(job.lastSeenAt)}
+          Published {formatDate(jobPublishedAt(job))} · Checked {formatDate(job.lastSeenAt)}
         </p>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Badge variant="secondary">Keyword score {job.keywordScore}</Badge>
@@ -64,6 +88,46 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
           )}
         </div>
       </div>
+
+      {platform === "upwork" && "jobType" in job && (
+        <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Job type" value={job.jobType ?? "—"} />
+          <Detail
+            label="Budget"
+            value={
+              typeof job.budget === "number"
+                ? `$${job.budget}${typeof job.budgetMax === "number" && job.budgetMax > job.budget ? `–$${job.budgetMax}` : ""}`
+                : "—"
+            }
+          />
+          <Detail label="Experience" value={job.experienceLevel ?? "—"} />
+          <Detail label="Duration" value={job.duration ?? "—"} />
+          <Detail label="Connects" value={job.connects !== null ? String(job.connects) : "—"} />
+          <Detail label="Hours/week" value={job.hoursPerWeek ?? "—"} />
+          <Detail label="Client location" value={job.clientLocation ?? "—"} />
+          <Detail
+            label="Client"
+            value={[
+              job.clientRating !== null ? `★ ${job.clientRating}` : null,
+              job.clientPaymentVerified === true ? "payment verified" : null,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "—"}
+          />
+          {Array.isArray(job.skills) && job.skills.length > 0 && (
+            <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+              <p className="text-xs font-medium text-muted-foreground">Skills</p>
+              <div className="flex flex-wrap gap-1.5">
+                {job.skills.map((skill, index) => (
+                  <Badge key={index} variant="secondary">
+                    {String(skill)}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       {isProcessing && (
         <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -119,23 +183,23 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
       )}
 
       <section className="flex flex-col gap-2">
-        <JobDetailActions jobId={job.id} status={job.status} proposal={job.proposal} />
+        <JobDetailActions platform={platform} jobId={job.id} status={job.status} proposal={job.proposal} />
       </section>
 
       <div>
         <Button asChild variant="outline">
-          <a href={job.url} target="_blank" rel="noopener noreferrer">
+          <a href={originalUrl} target="_blank" rel="noopener noreferrer">
             <ExternalLink />
             Open Original
           </a>
         </Button>
       </div>
 
-      {job.aiRuns.length > 0 && (
+      {aiRuns.length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-medium">AI run history</h2>
           <div className="flex flex-col gap-2">
-            {job.aiRuns.map((run) => (
+            {aiRuns.map((run) => (
               <div
                 key={run.id}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm"
@@ -161,8 +225,17 @@ export default async function JobDetailPage({ params }: { params: Promise<{ id: 
   );
 }
 
+function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="text-sm font-medium break-words">{value}</p>
+    </div>
+  );
+}
+
 function formatDate(date: Date) {
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     hour: "2-digit",

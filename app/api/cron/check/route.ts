@@ -1,23 +1,68 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Feed, Job, ScoringRule } from "@prisma/client";
+import { JobStatus, Prisma } from "@prisma/client";
+import type { ScoringRule } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { loadFeed } from "@/lib/rss/fetcher";
-import { matchExistingJob, normalizeTitle } from "@/lib/dedupe/matcher";
+import { normalizeTitle } from "@/lib/dedupe/matcher";
+import {
+  matchExistingBaaeedJob,
+  matchExistingUpworkJob,
+} from "@/lib/platforms/dedupe";
+import { filterBaaeedJob, filterUpworkJob } from "@/lib/platforms/filters";
+import {
+  keywordThresholdFor,
+  parseBaaeedFilters,
+  parseUpworkFilters,
+  telegramThresholdFor,
+  type PlatformSlug,
+} from "@/lib/platforms/types";
+import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
-import type { RssItem } from "@/lib/rss/parser";
-
-const DEFAULT_KEYWORD_THRESHOLD = 30;
-const DEFAULT_MAX_JOBS_PER_CHECK = 10;
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
+interface RunCounters {
+  created: number;
+  duplicated: number;
+  ignored: number;
+  aiProcessed: number;
+  aiFailed: number;
+  notified: number;
+}
+
 interface RunError {
-  feedId: string;
-  feedName: string;
+  platform: PlatformSlug;
+  source: string;
   error: string;
+}
+
+// Shared per-run cap on AI calls so a single check never burns the whole
+// budget on one platform. Jobs beyond the cap stay NEW and are picked up on the
+// next check.
+class AiBudget {
+  private remaining: number;
+  constructor(limit: number) {
+    this.remaining = limit;
+  }
+  tryUse(): boolean {
+    if (this.remaining <= 0) return false;
+    this.remaining -= 1;
+    return true;
+  }
+}
+
+function emptyCounters(): RunCounters {
+  return {
+    created: 0,
+    duplicated: 0,
+    ignored: 0,
+    aiProcessed: 0,
+    aiFailed: 0,
+    notified: 0,
+  };
 }
 
 export async function POST(request: NextRequest) {
@@ -26,151 +71,301 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const [rules, settings] = await Promise.all([
+    prisma.scoringRule.findMany({ where: { enabled: true } }),
+    prisma.settings.findUnique({ where: { id: 1 } }),
+  ]);
+  const allRules = rules as ScoringRule[];
+  const upworkRules = allRules.filter((rule) => rule.platform === "upwork");
+  const baaeedRules = allRules.filter((rule) => rule.platform !== "upwork");
+
+  const budget = new AiBudget(settings?.maxJobsPerCheck ?? 10);
+  const counters: RunCounters = emptyCounters();
+  const backfillCounters = { backfilled: 0 };
+  const errors: RunError[] = [];
+
+  // Baaeed and Upwork run independently: a failure on one platform must never
+  // stop the other.
+  await runBaaeedPipeline({
+    rules: baaeedRules,
+    settings,
+    budget,
+    counters,
+    errors,
+  });
+
+  await runUpworkPipeline({
+    rules: upworkRules,
+    settings,
+    budget,
+    counters,
+    errors,
+  });
+
+  // Backfill notifications: jobs that crossed their platform threshold but
+  // never got pinged — e.g. scored before Telegram was configured, or a send
+  // that failed and was released (notify.ts keeps `notified: false` on
+  // failure). Those jobs are dedup'd as duplicates on later checks, so they'd
+  // otherwise never be re-evaluated. `maybeNotifyJob`'s atomic claim keeps
+  // this exactly-once.
+  await backfillNotifications(settings, backfillCounters);
+
+  return NextResponse.json({
+    ok: errors.length === 0,
+    feedsProcessed: 0,
+    jobsCreated: counters.created,
+    jobsDuplicated: counters.duplicated,
+    jobsIgnored: counters.ignored,
+    jobsAiProcessed: counters.aiProcessed,
+    jobsAiFailed: counters.aiFailed,
+    jobsNotified: counters.notified,
+    jobsBackfilled: backfillCounters.backfilled,
+    errors,
+  });
+}
+
+async function backfillNotifications(
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>,
+  counters: { backfilled: number }
+) {
+  try {
+    const thresholds = {
+      upwork: telegramThresholdFor(settings, "upwork"),
+      baaeed: telegramThresholdFor(settings, "baaeed"),
+    };
+    const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
+
+    const [upworkBacklog, baaeedBacklog] = await Promise.all([
+      prisma.upworkJob.findMany({
+        where: {
+          notified: false,
+          status: { in: statuses },
+          aiScore: { not: null, gte: thresholds.upwork },
+        },
+        orderBy: { firstSeenAt: "asc" },
+        take: 5,
+        select: { id: true },
+      }),
+      prisma.baaeedJob.findMany({
+        where: {
+          notified: false,
+          status: { in: statuses },
+          aiScore: { not: null, gte: thresholds.baaeed },
+        },
+        orderBy: { firstSeenAt: "asc" },
+        take: 5,
+        select: { id: true },
+      }),
+    ]);
+
+    for (const { id } of upworkBacklog) {
+      const notify = await maybeNotifyJob(id, "upwork");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of baaeedBacklog) {
+      const notify = await maybeNotifyJob(id, "baaeed");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+  } catch (error) {
+    console.error("[cron/check] notification backfill failed:", error);
+  }
+}
+
+// Run AI (when budget allows) then try to notify. The AI failure does not block
+// notification — a job may already have a score from a previous run.
+async function processNewJob(opts: {
+  jobId: string;
+  platform: PlatformSlug;
+  budget: AiBudget;
+  counters: RunCounters;
+}) {
+  if (!opts.budget.tryUse()) return;
+
+  const result = await processJobWithAi(opts.jobId, opts.platform);
+  opts.counters.aiProcessed += 1;
+  if (!result.ok) opts.counters.aiFailed += 1;
+
+  const notify = await maybeNotifyJob(opts.jobId, opts.platform);
+  if (notify.sent) opts.counters.notified += 1;
+  else if (notify.error) console.error(`[cron/check] notify job ${opts.jobId}: ${notify.error}`);
+}
+
+async function runBaaeedPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
   const feeds = await prisma.feed.findMany({
     where: { enabled: true },
     orderBy: { createdAt: "asc" },
   });
 
-  const [rules, settings] = await Promise.all([
-    prisma.scoringRule.findMany({ where: { enabled: true } }),
-    prisma.settings.findUnique({ where: { id: 1 } }),
-  ]);
-  const scoringRules = rules as ScoringRule[];
-  const keywordThreshold = settings?.keywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
-  const maxJobsPerCheck = settings?.maxJobsPerCheck ?? DEFAULT_MAX_JOBS_PER_CHECK;
-
+  const filters = parseBaaeedFilters(opts.settings?.baaeedFilters);
+  const keywordThreshold = keywordThresholdFor(opts.settings, "baaeed");
   const now = new Date();
-  const errors: RunError[] = [];
-  let feedsProcessed = 0;
-  let jobsCreated = 0;
-  let jobsDuplicated = 0;
-  let jobsIgnored = 0;
-  let jobsAiProcessed = 0;
-  let jobsAiFailed = 0;
-  let jobsNotified = 0;
-  let jobsBackfilled = 0;
-  let aiBudget = maxJobsPerCheck;
 
   for (const feed of feeds) {
     try {
       const { items } = await loadFeed(feed.rssUrl);
-      let created = 0;
-      let duplicated = 0;
 
       for (const item of items) {
-        const existing = await matchExistingJob(feed.id, item);
+        const existing = await matchExistingBaaeedJob(item);
         if (existing) {
-          duplicated += 1;
+          opts.counters.duplicated += 1;
           continue;
         }
 
-        const job = await createJob(feed, item, scoringRules, keywordThreshold);
-        created += 1;
+        const keywordScore = scoreJob(
+          { title: item.title, description: item.description },
+          opts.rules
+        );
+        const filtered = filterBaaeedJob(
+          { title: item.title, description: item.description },
+          filters
+        );
+        const belowThreshold = !filtered.eligible || keywordScore < keywordThreshold;
 
-        if (job.status === "IGNORED") {
-          jobsIgnored += 1;
+        const job = await prisma.baaeedJob.create({
+          data: {
+            externalId: item.externalId ?? null,
+            title: item.title,
+            titleNormalized: normalizeTitle(item.title),
+            company: item.company ?? null,
+            url: item.url,
+            description: item.description,
+            publishedAt: item.publishedAt,
+            keywordScore,
+            status: belowThreshold ? "IGNORED" : "NEW",
+            ignoreReason: belowThreshold ? (filtered.eligible ? "low_score" : "filter") : null,
+          },
+        });
+        opts.counters.created += 1;
+
+        if (belowThreshold) {
+          opts.counters.ignored += 1;
           continue;
         }
 
-        // Above the keyword threshold → AI pipeline, capped per run. Jobs beyond
-        // the cap stay NEW and are picked up on the next check.
-        if (aiBudget > 0) {
-          aiBudget -= 1;
-          const result = await processJobWithAi(job.id);
-          jobsAiProcessed += 1;
-          if (!result.ok) jobsAiFailed += 1;
-          // First time a job's AI score crosses telegramThreshold → ping.
-          const notify = await maybeNotifyJob(job.id);
-          if (notify.sent) jobsNotified += 1;
-          else if (notify.error) console.error(`[cron/check] notify job ${job.id}: ${notify.error}`);
-        }
+        await processNewJob({ jobId: job.id, platform: "baaeed", budget: opts.budget, counters: opts.counters });
       }
 
       await prisma.feed.update({
         where: { id: feed.id },
         data: { lastCheckedAt: now },
       });
-
-      feedsProcessed += 1;
-      jobsCreated += created;
-      jobsDuplicated += duplicated;
     } catch (error) {
       // Isolate errors per feed — a broken feed must not stop the others.
-      errors.push({
-        feedId: feed.id,
-        feedName: feed.name,
+      opts.errors.push({
+        platform: "baaeed",
+        source: feed.name,
         error: error instanceof Error ? error.message : String(error),
       });
-      console.error(`[cron/check] feed "${feed.name}" failed:`, error);
+      console.error(`[cron/check] baaeed feed "${feed.name}" failed:`, error);
     }
   }
-
-  // Backfill notifications: jobs that crossed telegramThreshold but never got
-  // pinged — e.g. scored before Telegram was configured, or a send that failed
-  // and was released (notify.ts keeps `notified: false` on failure). Those jobs
-  // are dedup'd as duplicates on later checks, so they'd otherwise never be
-  // re-evaluated. `maybeNotifyJob`'s atomic claim keeps this exactly-once.
-  try {
-    const telegramThreshold = settings?.telegramThreshold ?? 70;
-    const backlog = await prisma.job.findMany({
-      where: {
-        notified: false,
-        status: { in: ["NEW", "READY", "APPLIED"] },
-        aiScore: { not: null, gte: telegramThreshold },
-      },
-      orderBy: { firstSeenAt: "asc" },
-      take: 10,
-      select: { id: true },
-    });
-    for (const { id } of backlog) {
-      const notify = await maybeNotifyJob(id);
-      if (notify.sent) jobsBackfilled += 1;
-      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
-    }
-  } catch (error) {
-    console.error("[cron/check] notification backfill failed:", error);
-  }
-
-  return NextResponse.json({
-    ok: errors.length === 0,
-    feedsProcessed,
-    jobsCreated,
-    jobsDuplicated,
-    jobsIgnored,
-    jobsAiProcessed,
-    jobsAiFailed,
-    jobsNotified,
-    jobsBackfilled,
-    errors,
-  });
 }
 
-async function createJob(
-  feed: Feed,
-  item: RssItem,
-  rules: ScoringRule[],
-  keywordThreshold: number
-): Promise<Job> {
-  const keywordScore = scoreJob(
-    { title: item.title, description: item.description },
-    rules
-  );
-  const belowThreshold = keywordScore < keywordThreshold;
+async function runUpworkPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  const apiKey = process.env.VIBEWORKER_API_KEY?.trim();
+  const token = process.env.APIFY_API_TOKEN?.trim();
+  const endpoint = process.env.UPWORK_API_ENDPOINT?.trim();
 
-  return prisma.job.create({
-    data: {
-      feedId: feed.id,
-      platform: feed.platform,
-      externalId: item.externalId ?? null,
-      title: item.title,
-      titleNormalized: normalizeTitle(item.title),
-      company: item.company ?? null,
-      url: item.url,
-      description: item.description,
-      publishedAt: item.publishedAt,
-      keywordScore,
-      status: belowThreshold ? "IGNORED" : "NEW",
-      ignoreReason: belowThreshold ? "low_score" : null,
-    },
-  });
+  if (!apiKey || !token) {
+    opts.errors.push({
+      platform: "upwork",
+      source: "config",
+      error: "APIFY_API_TOKEN / VIBEWORKER_API_KEY not set",
+    });
+    return;
+  }
+
+  try {
+    const filters = parseUpworkFilters(opts.settings?.upworkFilters);
+    const keywordThreshold = keywordThresholdFor(opts.settings, "upwork");
+
+    const jobs = await fetchUpworkJobs({ apiKey, token, endpoint, keywords: filters.keywords });
+
+    for (const item of jobs) {
+      const existing = await matchExistingUpworkJob(item.externalId);
+      if (existing) {
+        opts.counters.duplicated += 1;
+        continue;
+      }
+
+      const keywordScore = scoreJob(
+        { title: item.title, description: item.description },
+        opts.rules
+      );
+      const filtered = filterUpworkJob(
+        {
+          title: item.title,
+          description: item.description,
+          jobType: item.jobType,
+          budget: item.budget,
+          budgetMax: item.budgetMax,
+          skills: item.skills,
+          clientRating: item.clientRating,
+          clientPaymentVerified: item.clientPaymentVerified,
+        },
+        filters
+      );
+      const belowThreshold = !filtered.eligible || keywordScore < keywordThreshold;
+
+      const job = await prisma.upworkJob.create({
+        data: {
+          externalId: item.externalId,
+          title: item.title,
+          titleNormalized: normalizeTitle(item.title),
+          category: item.category,
+          jobType: item.jobType,
+          budget: item.budget,
+          budgetMax: item.budgetMax,
+          experienceLevel: item.experienceLevel,
+          duration: item.duration,
+          connects: item.connects,
+          hoursPerWeek: item.hoursPerWeek,
+          skills: item.skills ?? undefined,
+          clientLocation: item.clientLocation,
+          clientPaymentVerified: item.clientPaymentVerified,
+          clientTotalSpent: item.clientTotalSpent,
+          clientHireRate: item.clientHireRate,
+          clientRating: item.clientRating,
+          clientAvgRate: item.clientAvgRate,
+          description: item.description,
+          upworkUrl: item.upworkUrl,
+          scores: (item.scores ?? undefined) as Prisma.InputJsonValue | undefined,
+          postedAt: item.postedAt,
+          receivedAt: item.receivedAt,
+          keywordScore,
+          status: belowThreshold ? "IGNORED" : "NEW",
+          ignoreReason: belowThreshold ? (filtered.eligible ? "low_score" : "filter") : null,
+        },
+      });
+      opts.counters.created += 1;
+
+      if (belowThreshold) {
+        opts.counters.ignored += 1;
+        continue;
+      }
+
+      await processNewJob({ jobId: job.id, platform: "upwork", budget: opts.budget, counters: opts.counters });
+    }
+  } catch (error) {
+    opts.errors.push({
+      platform: "upwork",
+      source: "upwork-api",
+      error: error instanceof Error ? error.message : String(error),
+    });
+    console.error("[cron/check] upwork pipeline failed:", error);
+  }
 }

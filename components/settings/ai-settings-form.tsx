@@ -16,7 +16,6 @@ export interface AiSettingsData {
   systemPrompt: string;
   proposalPrompt: string;
   summaryPrompt: string;
-  keywordThreshold: number;
   openRouterApiKeyConfigured: boolean;
 }
 
@@ -65,7 +64,6 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
       systemPrompt: form.systemPrompt,
       proposalPrompt: form.proposalPrompt,
       summaryPrompt: form.summaryPrompt,
-      keywordThreshold: form.keywordThreshold,
     };
 
     try {
@@ -174,7 +172,7 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
         </div>
       </section>
 
-      <section className="grid gap-4 sm:grid-cols-3">
+      <section className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
           <Label htmlFor="ai-temperature">Temperature</Label>
           <Input
@@ -197,20 +195,6 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
             value={form.aiMaxTokens}
             onChange={(e) => update("aiMaxTokens", Number(e.target.value))}
           />
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="keyword-threshold">Keyword threshold</Label>
-          <Input
-            id="keyword-threshold"
-            type="number"
-            min="0"
-            max="1000"
-            value={form.keywordThreshold}
-            onChange={(e) => update("keywordThreshold", Number(e.target.value))}
-          />
-          <p className="text-xs text-muted-foreground">
-            Minimum keyword score before a job triggers an AI call.
-          </p>
         </div>
       </section>
 

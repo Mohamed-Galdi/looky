@@ -17,10 +17,14 @@ const settingsPatchSchema = z.object({
   systemPrompt: z.string().nullable().optional(), // "" → null (use default template)
   proposalPrompt: z.string().nullable().optional(),
   summaryPrompt: z.string().nullable().optional(),
-  keywordThreshold: z.number().int().min(0).max(1000).optional(),
+  upworkKeywordThreshold: z.number().int().min(0).max(1000).optional(),
+  baaeedKeywordThreshold: z.number().int().min(0).max(1000).optional(),
+  upworkTelegramThreshold: z.number().int().min(0).max(100).optional(),
+  baaeedTelegramThreshold: z.number().int().min(0).max(100).optional(),
+  upworkFilters: z.record(z.string(), z.unknown()).optional(),
+  baaeedFilters: z.record(z.string(), z.unknown()).optional(),
   telegramBotToken: z.string().trim().nullable().optional(),
   telegramChatId: z.string().trim().nullable().optional(),
-  telegramThreshold: z.number().int().min(0).max(100).optional(),
   timezone: z.string().trim().min(1).optional(),
   maxJobsPerCheck: z.number().int().min(1).max(1000).optional(),
   historyRetentionDays: z.number().int().min(1).nullable().optional(),
@@ -44,14 +48,22 @@ function normalizePatch(input: PatchInput): Record<string, unknown> {
   for (const key of ["systemPrompt", "proposalPrompt", "summaryPrompt"] as const) {
     if (input[key] !== undefined) data[key] = input[key] === "" ? null : input[key];
   }
-  if (input.keywordThreshold !== undefined) data.keywordThreshold = input.keywordThreshold;
+  for (const key of [
+    "upworkKeywordThreshold",
+    "baaeedKeywordThreshold",
+    "upworkTelegramThreshold",
+    "baaeedTelegramThreshold",
+  ] as const) {
+    if (input[key] !== undefined) data[key] = input[key];
+  }
+  if (input.upworkFilters !== undefined) data.upworkFilters = input.upworkFilters;
+  if (input.baaeedFilters !== undefined) data.baaeedFilters = input.baaeedFilters;
   if (input.telegramBotToken !== undefined) {
     data.telegramBotToken = input.telegramBotToken === "" ? null : input.telegramBotToken;
   }
   if (input.telegramChatId !== undefined) {
     data.telegramChatId = input.telegramChatId === "" ? null : input.telegramChatId;
   }
-  if (input.telegramThreshold !== undefined) data.telegramThreshold = input.telegramThreshold;
   if (input.timezone !== undefined) data.timezone = input.timezone;
   if (input.maxJobsPerCheck !== undefined) data.maxJobsPerCheck = input.maxJobsPerCheck;
   if (input.historyRetentionDays !== undefined) data.historyRetentionDays = input.historyRetentionDays;
@@ -71,8 +83,12 @@ function sanitize(settings: Settings | null) {
     systemPrompt: settings.systemPrompt,
     proposalPrompt: settings.proposalPrompt,
     summaryPrompt: settings.summaryPrompt,
-    keywordThreshold: settings.keywordThreshold,
-    telegramThreshold: settings.telegramThreshold,
+    upworkKeywordThreshold: settings.upworkKeywordThreshold,
+    baaeedKeywordThreshold: settings.baaeedKeywordThreshold,
+    upworkTelegramThreshold: settings.upworkTelegramThreshold,
+    baaeedTelegramThreshold: settings.baaeedTelegramThreshold,
+    upworkFilters: settings.upworkFilters,
+    baaeedFilters: settings.baaeedFilters,
     timezone: settings.timezone,
     maxJobsPerCheck: settings.maxJobsPerCheck,
     historyRetentionDays: settings.historyRetentionDays,
@@ -80,6 +96,10 @@ function sanitize(settings: Settings | null) {
     openRouterApiKeyConfigured: Boolean(
       settings.openRouterApiKey || process.env.OPENROUTER_API_KEY
     ),
+    upworkApiConfigured: Boolean(
+      process.env.APIFY_API_TOKEN && process.env.VIBEWORKER_API_KEY
+    ),
+    upworkApiEndpointConfigured: Boolean(process.env.UPWORK_API_ENDPOINT),
     telegramBotTokenConfigured: Boolean(
       settings.telegramBotToken || process.env.TELEGRAM_BOT_TOKEN
     ),

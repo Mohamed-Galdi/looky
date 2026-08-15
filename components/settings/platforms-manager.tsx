@@ -51,7 +51,6 @@ interface FeedRow {
   promptOverride: string | null;
   lastCheckedAt: string | null;
   createdAt: string;
-  _count?: { jobs: number };
 }
 
 interface TestResult {
@@ -149,7 +148,7 @@ export function PlatformsManager({ feeds: initialFeeds }: { feeds: FeedRow[] }) 
     const saved = await res.json();
     setFeeds((prev) =>
       editing
-        ? prev.map((f) => (f.id === saved.id ? { ...f, ...saved, _count: f._count } : f))
+        ? prev.map((f) => (f.id === saved.id ? { ...f, ...saved } : f))
         : [...prev, saved].sort((a, b) => a.name.localeCompare(b.name))
     );
     setSaving(false);
@@ -222,7 +221,7 @@ export function PlatformsManager({ feeds: initialFeeds }: { feeds: FeedRow[] }) 
 
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">
-          Add RSS feeds from freelance platforms. Enable them and the scheduled check ingests new jobs.
+          Add RSS feeds for the Baaeed platform. Enable them and the scheduled check ingests new jobs.
         </p>
         <Button onClick={openAdd}>
           <Plus />
@@ -238,7 +237,6 @@ export function PlatformsManager({ feeds: initialFeeds }: { feeds: FeedRow[] }) 
               <TableHead>Name</TableHead>
               <TableHead>Platform</TableHead>
               <TableHead>RSS URL</TableHead>
-              <TableHead>Jobs</TableHead>
               <TableHead>Last checked</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
@@ -246,7 +244,7 @@ export function PlatformsManager({ feeds: initialFeeds }: { feeds: FeedRow[] }) 
           <TableBody>
             {feeds.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="h-20 text-center text-muted-foreground">
+                <TableCell colSpan={6} className="h-20 text-center text-muted-foreground">
                   No platforms yet — add your first RSS feed.
                 </TableCell>
               </TableRow>
@@ -263,7 +261,6 @@ export function PlatformsManager({ feeds: initialFeeds }: { feeds: FeedRow[] }) 
                   <TableCell className="max-w-56 truncate text-muted-foreground" title={feed.rssUrl}>
                     {feed.rssUrl}
                   </TableCell>
-                  <TableCell>{feed._count?.jobs ?? 0}</TableCell>
                   <TableCell className="text-muted-foreground">{checkedInMinutes(feed)}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end gap-2">

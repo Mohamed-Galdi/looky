@@ -76,16 +76,6 @@ export async function DELETE(
     return NextResponse.json({ error: "Feed not found" }, { status: 404 });
   }
 
-  const jobCount = await prisma.job.count({ where: { feedId: id } });
-  if (jobCount > 0) {
-    return NextResponse.json(
-      {
-        error: `This feed has ${jobCount} job(s). Deleting feeds with history isn't supported yet — disable the feed instead.`,
-      },
-      { status: 409 }
-    );
-  }
-
   await prisma.feed.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

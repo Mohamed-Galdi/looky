@@ -1,5 +1,9 @@
 import { prisma } from "@/lib/db/prisma";
-import { ScoringManager, type ScoringRuleRow } from "@/components/settings/scoring-manager";
+import { keywordThresholdFor } from "@/lib/platforms/types";
+import {
+  ScoringPlatformTabs,
+  type ScoringPlatformTabProps,
+} from "@/components/settings/scoring-tabs";
 
 export const dynamic = "force-dynamic";
 
@@ -11,14 +15,24 @@ export default async function ScoringSettingsPage() {
     prisma.settings.findUnique({ where: { id: 1 } }),
   ]);
 
-  const serialized: ScoringRuleRow[] = rules.map((rule) => ({
-    id: rule.id,
-    keyword: rule.keyword,
-    weight: rule.weight,
-    enabled: rule.enabled,
-  }));
+  const serialize = (rows: typeof rules) =>
+    rows.map((rule) => ({
+      id: rule.id,
+      keyword: rule.keyword,
+      weight: rule.weight,
+      enabled: rule.enabled,
+    }));
 
-  return (
-    <ScoringManager rules={serialized} keywordThreshold={settings?.keywordThreshold ?? 30} />
-  );
+  const props: ScoringPlatformTabProps = {
+    upwork: {
+      rules: serialize(rules.filter((rule) => rule.platform === "upwork")),
+      keywordThreshold: keywordThresholdFor(settings, "upwork"),
+    },
+    baaeed: {
+      rules: serialize(rules.filter((rule) => rule.platform !== "upwork")),
+      keywordThreshold: keywordThresholdFor(settings, "baaeed"),
+    },
+  };
+
+  return <ScoringPlatformTabs {...props} />;
 }

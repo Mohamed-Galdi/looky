@@ -14,7 +14,6 @@ export default async function AiSettingsPage() {
     systemPrompt: settings?.systemPrompt ?? "",
     proposalPrompt: settings?.proposalPrompt ?? "",
     summaryPrompt: settings?.summaryPrompt ?? "",
-    keywordThreshold: settings?.keywordThreshold ?? 30,
     openRouterApiKeyConfigured: Boolean(
       settings?.openRouterApiKey || process.env.OPENROUTER_API_KEY
     ),

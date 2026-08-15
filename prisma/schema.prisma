@@ -1,6 +1,8 @@
 // Looky — Prisma schema
-// Phase 0: Settings + Profile. Phase 1 adds Feed + Job. Phase 3 adds
-// ScoringRule. Phase 4 adds AiRun (the full AI audit trail).
+// Platform-based architecture: each platform owns its jobs table, filters,
+// scoring configuration and thresholds. Baaeed keeps its RSS fetching; Upwork
+// uses the Vibeworker API through Apify. Shared core (AI pipeline, Telegram,
+// archive) is driven by the `platform` discriminator.
 
 datasource db {
   provider = "postgresql"
@@ -20,33 +22,83 @@ enum JobStatus {
   ARCHIVED
 }
 
+// Baaeed's RSS configuration. Kept as the RSS registry for the Baaeed platform
+// only — it is no longer the storage home for jobs. Jobs now live in
+// `baaeed_jobs` / `upwork_jobs` (see below).
 model Feed {
   id             String    @id @default(cuid())
   name           String
-  platform       String    @unique // slug, e.g. "baaeed" — dedup namespace
+  platform       String    @unique // slug, e.g. "baaeed"
   rssUrl         String
   enabled        Boolean   @default(true)
   checkInterval  Int       @default(600) // seconds; informational, actual cadence set by the GitHub Actions schedule
   promptOverride String?   @db.Text // appended to the AI system prompt for this platform only
   lastCheckedAt  DateTime?
   createdAt      DateTime  @default(now())
-  jobs           Job[]
 }
 
-model Job {
+// Upwork jobs from the Vibeworker API (through Apify). Every job stores its
+// external Upwork id with a unique constraint so repeated fetches upsert
+// instead of duplicating.
+model UpworkJob {
+  id                    String    @id @default(cuid())
+  externalId            String    @unique // Upwork's own job id
+  title                 String
+  titleNormalized       String // lowercased, trimmed, whitespace-collapsed — used for dedup
+  category              String?
+  jobType               String? // e.g. "fixed", "hourly", "commission"
+  budget                Float?
+  budgetMax             Float?
+  experienceLevel       String?
+  duration              String?
+  connects              Int?
+  hoursPerWeek          String?
+  skills                Json? // string[] of skill names
+  clientLocation        String?
+  clientPaymentVerified Boolean?
+  clientTotalSpent      String?
+  clientHireRate        String?
+  clientRating          Float?
+  clientAvgRate         Float?
+  description           String    @db.Text
+  upworkUrl             String // validated to point at upwork.com
+  scores                Json? // Vibeworker scores: { quickWin, scopeClarity, redFlags, effortHours }
+  postedAt              DateTime?
+  receivedAt            DateTime?
+  firstSeenAt           DateTime  @default(now())
+  lastSeenAt            DateTime  @default(now()) // bumped every check that still finds this job
+  keywordScore          Int       @default(0)
+  aiScore               Int?
+  summary               String?   @db.Text
+  proposal              String?   @db.Text
+  reasoning             String?   @db.Text
+  status                JobStatus @default(NEW)
+  ignoreReason          String? // "filter" | "low_score" | "manual"
+  notified              Boolean   @default(false)
+  appliedAt             DateTime?
+  viewedAt              DateTime? // set when the detail page is opened — drives unread/read inbox styling
+  createdAt             DateTime  @default(now())
+
+  @@index([status])
+  @@index([titleNormalized])
+  @@index([postedAt])
+  @@map("upwork_jobs")
+}
+
+// Baaeed jobs, normalized from Baaeed's RSS feed. Same shared shape as
+// UpworkJob so the AI pipeline, notifications, stats and archive behave
+// identically for both platforms.
+model BaaeedJob {
   id              String    @id @default(cuid())
-  feedId          String
-  feed            Feed      @relation(fields: [feedId], references: [id])
-  platform        String // denormalized copy of feed.platform for fast filtering
-  externalId      String? // from the feed item, if the platform provides one
+  externalId      String?   @unique // guid/id from the feed item when present
   title           String
-  titleNormalized String // lowercased, trimmed, whitespace-collapsed — used for dedup
+  titleNormalized String
   company         String?
   url             String
   description     String    @db.Text
   publishedAt     DateTime
   firstSeenAt     DateTime  @default(now())
-  lastSeenAt      DateTime  @default(now()) // bumped every check that finds this item still in the feed
+  lastSeenAt      DateTime  @default(now()) // bumped every check that still finds this item
   keywordScore    Int       @default(0)
   aiScore         Int?
   summary         String?   @db.Text
@@ -56,21 +108,22 @@ model Job {
   ignoreReason    String? // "low_score" | "manual"
   notified        Boolean   @default(false)
   appliedAt       DateTime?
-  viewedAt        DateTime? // set when the detail page is opened — drives the unread/read inbox styling
+  viewedAt        DateTime? // set when the detail page is opened — drives unread/read inbox styling
   createdAt       DateTime  @default(now())
-  aiRuns          AiRun[]
 
-  @@index([feedId, externalId])
-  @@index([feedId, titleNormalized, publishedAt])
+  @@index([titleNormalized, publishedAt])
   @@index([status])
+  @@map("baaeed_jobs")
 }
 
 // Full audit trail for every AI call — see Architecture spec §7.5. One row per
-// attempt (success or failure), so Regenerate never destroys history.
+// attempt (success or failure), so Regenerate never destroys history. Jobs now
+// live in two platform tables, so `jobId` is a plain indexed string resolved
+// together with the `platform` discriminator (no cross-table FK).
 model AiRun {
   id              String   @id @default(cuid())
   jobId           String
-  job             Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  platform        String // "upwork" | "baaeed" — which table jobId points into
   model           String // e.g. "deepseek/deepseek-r1:free"
   promptSystem    String   @db.Text
   promptUser      String   @db.Text
@@ -84,15 +137,18 @@ model AiRun {
   latencyMs       Int?
   createdAt       DateTime @default(now())
 
-  @@index([jobId])
+  @@index([platform, jobId])
 }
 
 model ScoringRule {
   id        String   @id @default(cuid())
+  platform  String   @default("baaeed") // which platform this rule belongs to
   keyword   String
   weight    Int // can be negative, e.g. WordPress -25
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
+
+  @@index([platform, enabled])
 }
 
 // Single row (id = 1). This is your CV, fed into every AI prompt.
@@ -112,7 +168,9 @@ model Profile {
   updatedAt      DateTime @updatedAt
 }
 
-// Single row (id = 1). Everything from Settings sections 3–6.
+// Single row (id = 1). Everything from Settings sections 3–6. Filter/threshold
+// configuration is intentionally per platform — there is no global keyword or
+// notification threshold shared by both platforms.
 model Settings {
   id                  Int      @id @default(1)
 
@@ -125,18 +183,26 @@ model Settings {
   systemPrompt        String?  @db.Text
   proposalPrompt      String?  @db.Text
   summaryPrompt       String?  @db.Text
-  keywordThreshold    Int      @default(30) // minimum keyword score to trigger an AI call
 
-  // Telegram
+  // Telegram (credentials are global — the bot is shared)
   telegramBotToken    String?
   telegramChatId      String?
-  telegramThreshold   Int      @default(70) // minimum AI score to send a notification
 
   // General
   timezone            String   @default("Africa/Casablanca")
   maxJobsPerCheck     Int      @default(10) // safety cap on AI calls per single check run
   historyRetentionDays Int?    // null = keep forever
   darkMode            Boolean  @default(false)
+
+  // Upwork platform configuration
+  upworkKeywordThreshold  Int     @default(30) // minimum keyword score to trigger an AI call
+  upworkTelegramThreshold Int     @default(70) // minimum AI score to send a notification
+  upworkFilters           Json? // { keywords, excludedKeywords, keywordsMode, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly }
+
+  // Baaeed platform configuration
+  baaeedKeywordThreshold  Int     @default(30)
+  baaeedTelegramThreshold Int     @default(70)
+  baaeedFilters           Json? // { keywords, excludedKeywords, keywordsMode }
 
   updatedAt           DateTime @updatedAt
 }

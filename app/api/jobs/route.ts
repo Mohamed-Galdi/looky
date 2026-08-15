@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { listJobs } from "@/lib/jobs";
+import { listJobs, serializeJob } from "@/lib/jobs";
+import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
 
 const jobStatuses = [
   "NEW",
@@ -13,8 +14,8 @@ const jobStatuses = [
 ] as const;
 
 const jobsQuerySchema = z.object({
+  platform: z.string().trim().min(1),
   status: z.enum(jobStatuses).optional(),
-  platform: z.string().trim().optional(),
   minAiScore: z.coerce.number().int().min(0).optional(),
   search: z.string().trim().optional(),
   page: z.coerce.number().int().min(1).optional().default(1),
@@ -28,6 +29,17 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Invalid query" }, { status: 400 });
   }
 
-  const { jobs, total } = await listJobs(parsed.data);
-  return NextResponse.json({ jobs, total, page: parsed.data.page, pageSize: parsed.data.pageSize });
+  const platform = parsed.data.platform.toLowerCase();
+  if (!isPlatformSlug(platform)) {
+    return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
+  }
+
+  const { jobs, total } = await listJobs({ ...parsed.data, platform });
+  const slug = platform as PlatformSlug;
+  return NextResponse.json({
+    jobs: jobs.map((job) => serializeJob(slug, job)),
+    total,
+    page: parsed.data.page,
+    pageSize: parsed.data.pageSize,
+  });
 }

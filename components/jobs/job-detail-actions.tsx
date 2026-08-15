@@ -8,12 +8,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 interface JobDetailActionsProps {
+  platform: string;
   jobId: string;
   status: string;
   proposal: string | null;
 }
 
-export function JobDetailActions({ jobId, status, proposal }: JobDetailActionsProps) {
+export function JobDetailActions({ platform, jobId, status, proposal }: JobDetailActionsProps) {
   const router = useRouter();
   const [draft, setDraft] = useState(proposal ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function JobDetailActions({ jobId, status, proposal }: JobDetailActionsPr
     setBusy(action);
     setError(null);
     try {
-      const res = await fetch(`/api/jobs/${jobId}${options.path ?? ""}`, {
+      const res = await fetch(`/api/jobs/${platform}/${jobId}${options.path ?? ""}`, {
         method: options.method,
         headers: { "Content-Type": "application/json" },
         ...(options.body ? { body: JSON.stringify(options.body) } : {}),

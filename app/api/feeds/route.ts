@@ -20,7 +20,6 @@ const feedSchema = z.object({
 export async function GET() {
   const feeds = await prisma.feed.findMany({
     orderBy: { name: "asc" },
-    include: { _count: { select: { jobs: true } } },
   });
   return NextResponse.json(feeds);
 }

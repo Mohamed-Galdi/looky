@@ -1,5 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Profile, Settings } from "@prisma/client";
+import type { JobStatus, Prisma, Profile, Settings } from "@prisma/client";
+import type { PlatformSlug } from "@/lib/platforms/types";
+import { findJob, updateJob } from "@/lib/jobs";
 import { callOpenRouter, extractJson } from "./client";
 import { aiResponseSchema, type AiResponse } from "./schema";
 import {
@@ -13,6 +15,9 @@ import {
 // once against the fallback model), persist an AiRun row for EVERY attempt, then
 // move the job to READY (or AI_FAILED). Never throws — the cron route relies on
 // this to keep processing the rest of the batch.
+//
+// Jobs live in two platform tables, so every function takes a PlatformSlug and
+// dispatches through it.
 
 const DEFAULT_MODEL = "openai/gpt-oss-20b:free";
 
@@ -36,19 +41,33 @@ export async function loadAiContext(): Promise<AiContext> {
     prisma.profile.findUnique({ where: { id: 1 } }),
   ]);
 
-  // AI Memory (spec §7.6): the 5 most recent APPLIED proposals, injected into
-  // the system prompt placeholder for a consistent voice.
-  const applied = await prisma.job.findMany({
-    where: { status: "APPLIED", proposal: { not: null } },
-    orderBy: { appliedAt: "desc" },
-    take: 5,
-    select: { proposal: true },
-  });
+  // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across both
+  // platforms, injected into the system prompt placeholder for a consistent voice.
+  const [upworkApplied, baaeedApplied] = await Promise.all([
+    prisma.upworkJob.findMany({
+      where: { status: "APPLIED", proposal: { not: null } },
+      orderBy: { appliedAt: "desc" },
+      take: 5,
+      select: { proposal: true, appliedAt: true },
+    }),
+    prisma.baaeedJob.findMany({
+      where: { status: "APPLIED", proposal: { not: null } },
+      orderBy: { appliedAt: "desc" },
+      take: 5,
+      select: { proposal: true, appliedAt: true },
+    }),
+  ]);
+
+  const recentProposals = [...upworkApplied, ...baaeedApplied]
+    .filter((job) => job.proposal && job.appliedAt)
+    .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
+    .slice(0, 5)
+    .map((job) => job.proposal!);
 
   return {
     settings,
     profile,
-    recentProposals: applied.map((job) => job.proposal!).filter(Boolean),
+    recentProposals,
     apiKey:
       settings?.openRouterApiKey?.trim() ||
       process.env.OPENROUTER_API_KEY?.trim() ||
@@ -165,6 +184,7 @@ export async function runPrompt(
 
 async function recordAiRun(params: {
   jobId: string;
+  platform: PlatformSlug;
   model: string;
   systemPrompt: string;
   userPrompt: string;
@@ -177,6 +197,7 @@ async function recordAiRun(params: {
   await prisma.aiRun.create({
     data: {
       jobId: params.jobId,
+      platform: params.platform,
       model: params.model,
       promptSystem: params.systemPrompt,
       promptUser: params.userPrompt,
@@ -192,38 +213,108 @@ async function recordAiRun(params: {
   });
 }
 
-export async function processJobWithAi(jobId: string): Promise<ProcessJobWithAiResult> {
-  const job = await prisma.job.findUnique({
-    where: { id: jobId },
-    include: { feed: { select: { promptOverride: true } } },
-  });
+// Upwork-specific prompt enrichment: budget, type, skills and client signals
+// plus the Vibeworker scores are appended so the AI can score with full context.
+// These are additional signals — Looky still computes its own final score.
+interface UpworkPromptContext {
+  category: string | null;
+  jobType: string | null;
+  budget: number | null;
+  budgetMax: number | null;
+  experienceLevel: string | null;
+  duration: string | null;
+  connects: number | null;
+  hoursPerWeek: string | null;
+  skills: unknown;
+  clientLocation: string | null;
+  clientPaymentVerified: boolean | null;
+  clientTotalSpent: string | null;
+  clientHireRate: string | null;
+  clientRating: number | null;
+  clientAvgRate: number | null;
+  scores: unknown;
+  postedAt: Date | null;
+}
+
+function formatUpworkContext(job: UpworkPromptContext): string {
+  const parts: string[] = [];
+  if (job.category) parts.push(`Category: ${job.category}`);
+  if (job.jobType) parts.push(`Job type: ${job.jobType}`);
+  if (job.budget !== null || job.budgetMax !== null) {
+    parts.push(`Budget: ${job.budgetMax ?? job.budget}${job.budgetMax !== null && job.budget !== null ? ` (range ${job.budget}–${job.budgetMax})` : ""}`);
+  }
+  if (job.experienceLevel) parts.push(`Experience level: ${job.experienceLevel}`);
+  if (job.duration) parts.push(`Duration: ${job.duration}`);
+  if (job.hoursPerWeek) parts.push(`Hours per week: ${job.hoursPerWeek}`);
+  if (job.connects !== null) parts.push(`Connects: ${job.connects}`);
+  if (Array.isArray(job.skills) && job.skills.length > 0) parts.push(`Skills: ${job.skills.join(", ")}`);
+  if (job.clientLocation) parts.push(`Client location: ${job.clientLocation}`);
+  if (typeof job.clientRating === "number") parts.push(`Client rating: ${job.clientRating}`);
+  if (typeof job.clientAvgRate === "number") parts.push(`Client avg rate: ${job.clientAvgRate}`);
+  if (job.clientTotalSpent) parts.push(`Client total spent: ${job.clientTotalSpent}`);
+  if (job.clientHireRate) parts.push(`Client hire rate: ${job.clientHireRate}`);
+  if (job.clientPaymentVerified !== null) parts.push(`Client payment verified: ${job.clientPaymentVerified}`);
+  if (job.scores && typeof job.scores === "object") {
+    parts.push(`External scores: ${JSON.stringify(job.scores)}`);
+  }
+  return parts.length ? parts.join("\n") : "";
+}
+
+async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<PromptJobLike | null> {
+  if (platform === "upwork") {
+    const job = await prisma.upworkJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return {
+      title: job.title,
+      platform: "upwork",
+      description: job.description,
+      keywordScore: job.keywordScore,
+      platformContext: formatUpworkContext(job),
+    };
+  }
+
+  const job = await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+  if (!job) return null;
+  return {
+    title: job.title,
+    platform: "baaeed",
+    company: job.company,
+    description: job.description,
+    keywordScore: job.keywordScore,
+  };
+}
+
+export async function processJobWithAi(
+  jobId: string,
+  platform: PlatformSlug
+): Promise<ProcessJobWithAiResult> {
+  const job = await findJob(platform, jobId);
 
   if (!job) {
     return { ok: false, status: "AI_FAILED", model: null, error: "Job not found" };
   }
 
   const ctx = await loadAiContext();
-  const promptJob: PromptJobLike = {
-    title: job.title,
-    platform: job.platform,
-    company: job.company,
-    description: job.description,
-    keywordScore: job.keywordScore,
-  };
+  const promptJob = await buildPromptJob(platform, jobId);
+  if (!promptJob) {
+    return { ok: false, status: "AI_FAILED", model: null, error: "Job not found" };
+  }
+
   const systemPrompt = buildSystemPrompt({
     settings: ctx.settings,
     profile: ctx.profile,
-    feedPromptOverride: job.feed?.promptOverride,
+    feedPromptOverride: null,
     recentProposals: ctx.recentProposals,
   });
   const userPrompt = buildUserPrompt(promptJob);
 
-  const { ok, model, parsed, error, attempts } = await runPrompt(ctx, systemPrompt, userPrompt);
+  const { ok, model: usedModel, parsed, error, attempts } = await runPrompt(ctx, systemPrompt, userPrompt);
 
   // Persist one AiRun row per attempt — the full audit trail (spec §7.5).
   for (const a of attempts) {
     await recordAiRun({
       jobId,
+      platform,
       model: a.model,
       systemPrompt,
       userPrompt,
@@ -235,26 +326,21 @@ export async function processJobWithAi(jobId: string): Promise<ProcessJobWithAiR
     });
   }
 
+  const updateData: Prisma.UpworkJobUpdateInput = {
+    aiScore: ok && parsed ? parsed.ai_score : null,
+    summary: ok && parsed ? parsed.summary : null,
+    reasoning: ok && parsed ? parsed.reasoning : null,
+    proposal: ok && parsed ? parsed.proposal : null,
+  };
+
   if (ok && parsed) {
     // Keep APPLIED/ARCHIVED as-is on a regenerate; everything else → READY.
     const nextStatus: JobStatus =
       job.status === "APPLIED" || job.status === "ARCHIVED" ? job.status : "READY";
-    await prisma.job.update({
-      where: { id: jobId },
-      data: {
-        status: nextStatus,
-        aiScore: parsed.ai_score,
-        summary: parsed.summary,
-        reasoning: parsed.reasoning,
-        proposal: parsed.proposal,
-      },
-    });
-    return { ok: true, status: nextStatus, model, error: null };
+    await updateJob(platform, jobId, { ...updateData, status: nextStatus });
+    return { ok: true, status: nextStatus, model: usedModel, error: null };
   }
 
-  await prisma.job.update({
-    where: { id: jobId },
-    data: { status: "AI_FAILED" },
-  });
-  return { ok: false, status: "AI_FAILED", model, error };
+  await updateJob(platform, jobId, { ...updateData, status: "AI_FAILED" });
+  return { ok: false, status: "AI_FAILED", model: usedModel, error };
 }

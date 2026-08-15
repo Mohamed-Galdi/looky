@@ -6,7 +6,6 @@ export const dynamic = "force-dynamic";
 export default async function PlatformsSettingsPage() {
   const feeds = await prisma.feed.findMany({
     orderBy: { name: "asc" },
-    include: { _count: { select: { jobs: true } } },
   });
 
   const serialized = feeds.map((feed) => ({

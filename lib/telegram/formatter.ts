@@ -31,8 +31,13 @@ export interface NotifiableJob {
 }
 
 // The high-scoring job alert (spec §10). `appUrl` is the base origin used for
-// the "Open in Looky" deep link, e.g. "https://looky-jobs.vercel.app".
-export function formatJobNotification(job: NotifiableJob, appUrl: string): string {
+// the "Open in Looky" deep link, e.g. "https://looky-jobs.vercel.app". The deep
+// link carries the platform segment so it resolves to the right detail route.
+export function formatJobNotification(
+  job: NotifiableJob,
+  appUrl: string,
+  platform: string
+): string {
   const score = job.aiScore ?? 0;
   const title = job.company ? `${job.title} — ${job.company}` : job.title;
   const summary = truncate(job.summary ?? "", 200);
@@ -46,7 +51,7 @@ export function formatJobNotification(job: NotifiableJob, appUrl: string): strin
     "",
     escapeMarkdownV2(summary),
     "",
-    `[Open in Looky](${escapeMarkdownV2Url(`${appUrl}/jobs/${job.id}`)})`,
+    `[Open in Looky](${escapeMarkdownV2Url(`${appUrl}/jobs/${platform}/${job.id}`)})`,
     `[Original listing](${escapeMarkdownV2Url(job.url)})`,
   ].join("\n");
 }
