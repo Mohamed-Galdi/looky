@@ -10,15 +10,12 @@ export function isPlatformSlug(value: string | undefined | null): value is Platf
   return value === "upwork" || value === "baaeed";
 }
 
-// Base filter shape shared by both platforms. `keywords` doubles as the search
-// query for the Upwork API and as a post-filter on fetched jobs.
-export interface BaseFilters {
+// Upwork filter shape. `keywords` doubles as the search query for the Upwork API
+// and as a post-filter on fetched jobs. Exclusions are handled by negative-weight
+// scoring rules instead of an excludedKeywords list.
+export interface UpworkFilters {
   keywords: string;
-  excludedKeywords: string;
   keywordsMode: "any" | "all";
-}
-
-export interface UpworkFilters extends BaseFilters {
   jobType: string; // "" (any) | "hourly" | "fixed" | "commission"
   minBudget: number; // 0 = disabled
   skills: string; // comma/newline separated
@@ -27,12 +24,8 @@ export interface UpworkFilters extends BaseFilters {
   excludeCommissionOnly: boolean;
 }
 
-// Baaeed keeps its existing keyword-based rules; no extra fields needed.
-export type BaaeedFilters = BaseFilters;
-
 export const DEFAULT_UPWORK_FILTERS: UpworkFilters = {
   keywords: "",
-  excludedKeywords: "",
   keywordsMode: "any",
   jobType: "",
   minBudget: 0,
@@ -40,12 +33,6 @@ export const DEFAULT_UPWORK_FILTERS: UpworkFilters = {
   minClientRating: 0,
   paymentVerifiedOnly: false,
   excludeCommissionOnly: true,
-};
-
-export const DEFAULT_BAAEED_FILTERS: BaaeedFilters = {
-  keywords: "",
-  excludedKeywords: "",
-  keywordsMode: "any",
 };
 
 function asString(value: unknown, fallback: string): string {
@@ -64,7 +51,6 @@ export function parseUpworkFilters(json: unknown): UpworkFilters {
   const raw = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
   return {
     keywords: asString(raw.keywords, DEFAULT_UPWORK_FILTERS.keywords),
-    excludedKeywords: asString(raw.excludedKeywords, DEFAULT_UPWORK_FILTERS.excludedKeywords),
     keywordsMode: raw.keywordsMode === "all" ? "all" : "any",
     jobType: asString(raw.jobType, DEFAULT_UPWORK_FILTERS.jobType),
     minBudget: asNumber(raw.minBudget, DEFAULT_UPWORK_FILTERS.minBudget),
@@ -72,15 +58,6 @@ export function parseUpworkFilters(json: unknown): UpworkFilters {
     minClientRating: asNumber(raw.minClientRating, DEFAULT_UPWORK_FILTERS.minClientRating),
     paymentVerifiedOnly: asBoolean(raw.paymentVerifiedOnly, DEFAULT_UPWORK_FILTERS.paymentVerifiedOnly),
     excludeCommissionOnly: asBoolean(raw.excludeCommissionOnly, DEFAULT_UPWORK_FILTERS.excludeCommissionOnly),
-  };
-}
-
-export function parseBaaeedFilters(json: unknown): BaaeedFilters {
-  const raw = json && typeof json === "object" ? (json as Record<string, unknown>) : {};
-  return {
-    keywords: asString(raw.keywords, DEFAULT_BAAEED_FILTERS.keywords),
-    excludedKeywords: asString(raw.excludedKeywords, DEFAULT_BAAEED_FILTERS.excludedKeywords),
-    keywordsMode: raw.keywordsMode === "all" ? "all" : "any",
   };
 }
 

@@ -142,13 +142,10 @@ model AiRun {
 
 model ScoringRule {
   id        String   @id @default(cuid())
-  platform  String   @default("baaeed") // which platform this rule belongs to
   keyword   String
-  weight    Int // can be negative, e.g. WordPress -25
+  weight    Int // can be negative, e.g. WordPress -25 — negative weights are the exclusion mechanism
   enabled   Boolean  @default(true)
   createdAt DateTime @default(now())
-
-  @@index([platform, enabled])
 }
 
 // Single row (id = 1). This is your CV, fed into every AI prompt.
@@ -168,9 +165,8 @@ model Profile {
   updatedAt      DateTime @updatedAt
 }
 
-// Single row (id = 1). Everything from Settings sections 3–6. Filter/threshold
-// configuration is intentionally per platform — there is no global keyword or
-// notification threshold shared by both platforms.
+// Single row (id = 1). Everything from Settings sections 3–6. Scoring rules are
+// global (shared by both platforms); keyword/telegram thresholds are per platform.
 model Settings {
   id                  Int      @id @default(1)
 
@@ -197,12 +193,11 @@ model Settings {
   // Upwork platform configuration
   upworkKeywordThreshold  Int     @default(30) // minimum keyword score to trigger an AI call
   upworkTelegramThreshold Int     @default(70) // minimum AI score to send a notification
-  upworkFilters           Json? // { keywords, excludedKeywords, keywordsMode, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly }
+  upworkFilters           Json? // { keywords, keywordsMode, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly }
 
-  // Baaeed platform configuration
+  // Baaeed platform configuration (no filters — relies purely on keyword score + threshold)
   baaeedKeywordThreshold  Int     @default(30)
   baaeedTelegramThreshold Int     @default(70)
-  baaeedFilters           Json? // { keywords, excludedKeywords, keywordsMode }
 
   updatedAt           DateTime @updatedAt
 }

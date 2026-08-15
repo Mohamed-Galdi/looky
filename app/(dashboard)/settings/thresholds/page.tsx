@@ -1,0 +1,20 @@
+import { prisma } from "@/lib/db/prisma";
+import {
+  ThresholdsForm,
+  type ThresholdsData,
+} from "@/components/settings/thresholds-form";
+
+export const dynamic = "force-dynamic";
+
+export default async function ThresholdsSettingsPage() {
+  const settings = await prisma.settings.findUnique({ where: { id: 1 } });
+
+  const initial: ThresholdsData = {
+    upworkKeywordThreshold: settings?.upworkKeywordThreshold ?? 30,
+    upworkTelegramThreshold: settings?.upworkTelegramThreshold ?? 70,
+    baaeedKeywordThreshold: settings?.baaeedKeywordThreshold ?? 30,
+    baaeedTelegramThreshold: settings?.baaeedTelegramThreshold ?? 70,
+  };
+
+  return <ThresholdsForm initial={initial} />;
+}

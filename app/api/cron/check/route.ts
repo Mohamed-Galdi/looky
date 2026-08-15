@@ -8,10 +8,9 @@ import {
   matchExistingBaaeedJob,
   matchExistingUpworkJob,
 } from "@/lib/platforms/dedupe";
-import { filterBaaeedJob, filterUpworkJob } from "@/lib/platforms/filters";
+import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
   keywordThresholdFor,
-  parseBaaeedFilters,
   parseUpworkFilters,
   telegramThresholdFor,
   type PlatformSlug,
@@ -76,8 +75,6 @@ export async function POST(request: NextRequest) {
     prisma.settings.findUnique({ where: { id: 1 } }),
   ]);
   const allRules = rules as ScoringRule[];
-  const upworkRules = allRules.filter((rule) => rule.platform === "upwork");
-  const baaeedRules = allRules.filter((rule) => rule.platform !== "upwork");
 
   const budget = new AiBudget(settings?.maxJobsPerCheck ?? 10);
   const counters: RunCounters = emptyCounters();
@@ -85,9 +82,9 @@ export async function POST(request: NextRequest) {
   const errors: RunError[] = [];
 
   // Baaeed and Upwork run independently: a failure on one platform must never
-  // stop the other.
+  // stop the other. Scoring rules are global — the same set applies to both.
   await runBaaeedPipeline({
-    rules: baaeedRules,
+    rules: allRules,
     settings,
     budget,
     counters,
@@ -95,7 +92,7 @@ export async function POST(request: NextRequest) {
   });
 
   await runUpworkPipeline({
-    rules: upworkRules,
+    rules: allRules,
     settings,
     budget,
     counters,
@@ -204,7 +201,6 @@ async function runBaaeedPipeline(opts: {
     orderBy: { createdAt: "asc" },
   });
 
-  const filters = parseBaaeedFilters(opts.settings?.baaeedFilters);
   const keywordThreshold = keywordThresholdFor(opts.settings, "baaeed");
   const now = new Date();
 
@@ -223,11 +219,7 @@ async function runBaaeedPipeline(opts: {
           { title: item.title, description: item.description },
           opts.rules
         );
-        const filtered = filterBaaeedJob(
-          { title: item.title, description: item.description },
-          filters
-        );
-        const belowThreshold = !filtered.eligible || keywordScore < keywordThreshold;
+        const belowThreshold = keywordScore < keywordThreshold;
 
         const job = await prisma.baaeedJob.create({
           data: {
@@ -240,7 +232,7 @@ async function runBaaeedPipeline(opts: {
             publishedAt: item.publishedAt,
             keywordScore,
             status: belowThreshold ? "IGNORED" : "NEW",
-            ignoreReason: belowThreshold ? (filtered.eligible ? "low_score" : "filter") : null,
+            ignoreReason: belowThreshold ? "low_score" : null,
           },
         });
         opts.counters.created += 1;

@@ -19,7 +19,6 @@ async function main() {
       upworkTelegramThreshold: 70,
       upworkFilters: {
         keywords: "laravel, php, vue, mysql, javascript, typescript",
-        excludedKeywords: "video editor, 3d modeling, accountant",
         keywordsMode: "any",
         jobType: "",
         minBudget: 0,
@@ -30,11 +29,6 @@ async function main() {
       },
       baaeedKeywordThreshold: 30,
       baaeedTelegramThreshold: 70,
-      baaeedFilters: {
-        keywords: "",
-        excludedKeywords: "",
-        keywordsMode: "any",
-      },
       timezone: "Africa/Casablanca",
       maxJobsPerCheck: 10,
       historyRetentionDays: null,
@@ -290,14 +284,18 @@ I'm open to a wide range of remote opportunities where I can contribute my techn
   await prisma.scoringRule.deleteMany({
     where: { id: { startsWith: "seed-", notIn: seedIds } },
   });
+  // Legacy per-platform rule ids are obsolete — the rules are global now.
+  await prisma.scoringRule.deleteMany({
+    where: { id: { startsWith: "upwork-" } },
+  });
 
+  // Scoring rules are global: the same list applies to every platform.
   for (const rule of scoringRules) {
     await prisma.scoringRule.upsert({
       where: { id: `seed-${rule.keyword.toLowerCase()}` },
-      update: { platform: "baaeed", keyword: rule.keyword, weight: rule.weight, enabled: true },
+      update: { keyword: rule.keyword, weight: rule.weight, enabled: true },
       create: {
         id: `seed-${rule.keyword.toLowerCase()}`,
-        platform: "baaeed",
         keyword: rule.keyword,
         weight: rule.weight,
         enabled: true,
@@ -305,26 +303,23 @@ I'm open to a wide range of remote opportunities where I can contribute my techn
     });
   }
 
-  // A lean Upwork scoring set — the same profile keywords apply to Upwork
-  // listings, so start with the most relevant ones and let the UI do the rest.
-  const upworkSeedIds = ["upwork-webdev", "upwork-php", "upwork-support"];
-  await prisma.scoringRule.deleteMany({
-    where: { id: { startsWith: "upwork-", notIn: upworkSeedIds } },
+  // Baaeed's RSS feed, registered by seed so the platform works out of the box.
+  await prisma.feed.upsert({
+    where: { platform: "baaeed" },
+    update: {
+      name: "Baaeed",
+      rssUrl: "https://baaeed.com/feeds/jobs",
+      enabled: true,
+    },
+    create: {
+      name: "Baaeed",
+      platform: "baaeed",
+      rssUrl: "https://baaeed.com/feeds/jobs",
+      enabled: true,
+    },
   });
-  const upworkRules = [
-    { id: "upwork-webdev", keyword: "Web Development", weight: 10 },
-    { id: "upwork-php", keyword: "PHP", weight: 25 },
-    { id: "upwork-support", keyword: "Technical Support", weight: 8 },
-  ];
-  for (const rule of upworkRules) {
-    await prisma.scoringRule.upsert({
-      where: { id: rule.id },
-      update: { platform: "upwork", keyword: rule.keyword, weight: rule.weight, enabled: true },
-      create: { id: rule.id, platform: "upwork", keyword: rule.keyword, weight: rule.weight, enabled: true },
-    });
-  }
 
-  console.log("Seeded Settings (id=1), Profile (id=1), and synced ScoringRule rows.");
+  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed feed, and synced global ScoringRule rows.");
 }
 
 main()

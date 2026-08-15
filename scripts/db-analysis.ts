@@ -25,8 +25,8 @@ async function main() {
   const jt = await q(`SELECT to_regclass('public."Job"')::text AS t`);
   out.push(`  Job table: ${JSON.stringify(jt)}`);
 
-  out.push("\n=== ScoringRule platform distribution ===");
-  const sr = await q(`SELECT platform, count(*)::int FROM "ScoringRule" GROUP BY platform`);
+  out.push("\n=== ScoringRule total count (global rules, no platform split) ===");
+  const sr = await q(`SELECT count(*)::int, count(*) FILTER (WHERE enabled)::int AS enabled FROM "ScoringRule"`);
   for (const s of rows(sr)) out.push(`  ${JSON.stringify(s)}`);
 
   out.push("\n=== AiRun platform distribution ===");

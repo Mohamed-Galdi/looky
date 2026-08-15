@@ -13,8 +13,6 @@ export default async function TelegramSettingsPage() {
     telegramChatIdConfigured: Boolean(
       settings?.telegramChatId || process.env.TELEGRAM_CHAT_ID
     ),
-    upworkTelegramThreshold: settings?.upworkTelegramThreshold ?? 70,
-    baaeedTelegramThreshold: settings?.baaeedTelegramThreshold ?? 70,
   };
 
   return <TelegramSettingsForm initial={initial} />;

@@ -6,10 +6,9 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const tabs = [
   { href: "/settings/profile", label: "Profile" },
-  { href: "/settings/platforms", label: "Sources" },
-  { href: "/settings/filters", label: "Filters" },
-  { href: "/settings/ai", label: "AI" },
   { href: "/settings/scoring", label: "Scoring" },
+  { href: "/settings/thresholds", label: "Thresholds" },
+  { href: "/settings/ai", label: "AI" },
   { href: "/settings/telegram", label: "Telegram" },
   { href: "/settings/general", label: "General" },
 ];

@@ -1,5 +1,5 @@
 import { SettingsFormSkeleton } from "@/components/settings/settings-form-skeleton";
 
-export default function PlatformsSettingsLoading() {
+export default function ScoringSettingsLoading() {
   return <SettingsFormSkeleton />;
 }

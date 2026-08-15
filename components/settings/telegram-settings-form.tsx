@@ -10,8 +10,6 @@ import { Label } from "@/components/ui/label";
 export interface TelegramSettingsData {
   telegramBotTokenConfigured: boolean;
   telegramChatIdConfigured: boolean;
-  upworkTelegramThreshold: number;
-  baaeedTelegramThreshold: number;
 }
 
 interface TestResult {
@@ -44,8 +42,6 @@ export function TelegramSettingsForm({ initial }: TelegramSettingsFormProps) {
     const payload = {
       telegramBotToken: botToken.trim() || undefined,
       telegramChatId: chatId.trim() || undefined,
-      upworkTelegramThreshold: form.upworkTelegramThreshold,
-      baaeedTelegramThreshold: form.baaeedTelegramThreshold,
     };
 
     try {
@@ -128,37 +124,6 @@ export function TelegramSettingsForm({ initial }: TelegramSettingsFormProps) {
           </p>
         </div>
       </section>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="grid gap-1.5">
-          <Label htmlFor="telegram-threshold-upwork">Upwork notification threshold</Label>
-          <Input
-            id="telegram-threshold-upwork"
-            type="number"
-            min="0"
-            max="100"
-            value={form.upworkTelegramThreshold}
-            onChange={(e) => setForm((prev) => ({ ...prev, upworkTelegramThreshold: Number(e.target.value) }))}
-          />
-          <p className="text-xs text-muted-foreground">
-            Minimum AI score before an Upwork job triggers a Telegram message.
-          </p>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="telegram-threshold-baaeed">Baaeed notification threshold</Label>
-          <Input
-            id="telegram-threshold-baaeed"
-            type="number"
-            min="0"
-            max="100"
-            value={form.baaeedTelegramThreshold}
-            onChange={(e) => setForm((prev) => ({ ...prev, baaeedTelegramThreshold: Number(e.target.value) }))}
-          />
-          <p className="text-xs text-muted-foreground">
-            Minimum AI score before a Baaeed job triggers a Telegram message.
-          </p>
-        </div>
-      </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">

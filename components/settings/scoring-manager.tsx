@@ -3,11 +3,9 @@
 import { useState } from "react";
 import { Check, CircleX, Loader2, Plus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { PlatformSlug } from "@/lib/platforms/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
   Table,
@@ -34,9 +32,7 @@ interface EditorRow {
 }
 
 interface ScoringManagerProps {
-  platform: PlatformSlug;
   rules: ScoringRuleRow[];
-  keywordThreshold: number;
 }
 
 const emptyDraft = (): EditorRow => ({
@@ -47,17 +43,13 @@ const emptyDraft = (): EditorRow => ({
   dirty: true,
 });
 
-export function ScoringManager({ platform, rules: initialRules, keywordThreshold }: ScoringManagerProps) {
+export function ScoringManager({ rules: initialRules }: ScoringManagerProps) {
   const [rows, setRows] = useState<EditorRow[]>(() =>
     initialRules.map((r) => ({ ...r, dirty: false }))
   );
-  const [threshold, setThreshold] = useState(keywordThreshold);
-  const [thresholdSaving, setThresholdSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const platformLabel = platform === "upwork" ? "Upwork" : "Baaeed";
 
   function updateRow(index: number, patch: Partial<EditorRow>) {
     setRows((prev) =>
@@ -78,7 +70,7 @@ export function ScoringManager({ platform, rules: initialRules, keywordThreshold
     setSavingId(isNew ? "__new__" : row.id);
     setError(null);
 
-    const payload = { keyword, weight: row.weight, enabled: row.enabled, platform };
+    const payload = { keyword, weight: row.weight, enabled: row.enabled };
 
     try {
       const res = isNew
@@ -114,26 +106,6 @@ export function ScoringManager({ platform, rules: initialRules, keywordThreshold
     }
   }
 
-  async function saveThreshold() {
-    setThresholdSaving(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [`${platform}KeywordThreshold`]: threshold }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => null);
-        setError(data?.error ?? "Failed to save threshold");
-      }
-    } catch {
-      setError("Failed to save threshold");
-    } finally {
-      setThresholdSaving(false);
-    }
-  }
-
   function addRule() {
     setRows((prev) => [...prev, emptyDraft()]);
     setError(null);
@@ -163,45 +135,16 @@ export function ScoringManager({ platform, rules: initialRules, keywordThreshold
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <p className="text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">{platformLabel}</span> keywords are
-            matched against each new job&apos;s title + description. Positive weights boost a
-            job, negative weights penalize it — the score can&apos;t go below 0.
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Jobs scoring below the keyword threshold are stored as{" "}
-            <Badge variant="secondary" className="mx-0.5 align-middle">
-              Ignored
-            </Badge>
-            and hidden from default views. Changes apply to newly ingested jobs only.
-          </p>
-          <div className="mt-1 flex items-center gap-2">
-            <Label htmlFor={`keyword-threshold-${platform}`} className="whitespace-nowrap text-xs">
-              Keyword threshold
-            </Label>
-            <Input
-              id={`keyword-threshold-${platform}`}
-              type="number"
-              min="0"
-              max="1000"
-              value={threshold}
-              onChange={(e) => setThreshold(Number(e.target.value) || 0)}
-              className="max-w-28"
-            />
-            {threshold !== keywordThreshold && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={saveThreshold}
-                disabled={thresholdSaving}
-              >
-                {thresholdSaving ? <Loader2 className="animate-spin" /> : <Check />}
-                Save
-              </Button>
-            )}
-          </div>
-        </div>
+        <p className="max-w-xl text-sm text-muted-foreground">
+          These keywords are matched against every new job&apos;s title + description on{" "}
+          <span className="font-medium text-foreground">both</span> platforms. Positive weights
+          boost a job, negative weights penalize it — the score can&apos;t go below 0. Jobs
+          scoring below a platform&apos;s keyword threshold are stored as{" "}
+          <Badge variant="secondary" className="mx-0.5 align-middle">
+            Ignored
+          </Badge>{" "}
+          and hidden from default views. Changes apply to newly ingested jobs only.
+        </p>
         <Button onClick={addRule}>
           <Plus />
           Add rule

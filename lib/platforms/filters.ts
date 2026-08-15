@@ -1,8 +1,8 @@
 // Platform-specific filtering. Filtering answers "is this job eligible?" and
-// is separate from Looky scoring ("how good is this job for me?"). Each
-// platform has its own filter configuration — never a shared global one.
+// is separate from Looky scoring ("how good is this job for me?"). Only Upwork
+// has filter configuration; Baaeed relies purely on keyword score + threshold.
 
-import type { BaaeedFilters, UpworkFilters } from "./types";
+import type { UpworkFilters } from "./types";
 
 export interface FilterableJob {
   title: string;
@@ -41,11 +41,6 @@ export function filterUpworkJob(job: FilterableJob, filters: UpworkFilters): Fil
     if (!matched) return { eligible: false, reason: "filter" };
   }
 
-  const excluded = splitList(filters.excludedKeywords);
-  if (excluded.some((keyword) => haystack.includes(keyword))) {
-    return { eligible: false, reason: "filter" };
-  }
-
   if (filters.jobType && job.jobType && job.jobType.toLowerCase() !== filters.jobType.toLowerCase()) {
     return { eligible: false, reason: "filter" };
   }
@@ -73,17 +68,6 @@ export function filterUpworkJob(job: FilterableJob, filters: UpworkFilters): Fil
   }
 
   if (filters.paymentVerifiedOnly && job.clientPaymentVerified === false) {
-    return { eligible: false, reason: "filter" };
-  }
-
-  return { eligible: true, reason: null };
-}
-
-export function filterBaaeedJob(job: FilterableJob, filters: BaaeedFilters): FilterResult {
-  const haystack = `${job.title} ${job.description}`.toLowerCase();
-
-  const excluded = splitList(filters.excludedKeywords);
-  if (excluded.some((keyword) => haystack.includes(keyword))) {
     return { eligible: false, reason: "filter" };
   }
 

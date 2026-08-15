@@ -22,7 +22,6 @@ const settingsPatchSchema = z.object({
   upworkTelegramThreshold: z.number().int().min(0).max(100).optional(),
   baaeedTelegramThreshold: z.number().int().min(0).max(100).optional(),
   upworkFilters: z.record(z.string(), z.unknown()).optional(),
-  baaeedFilters: z.record(z.string(), z.unknown()).optional(),
   telegramBotToken: z.string().trim().nullable().optional(),
   telegramChatId: z.string().trim().nullable().optional(),
   timezone: z.string().trim().min(1).optional(),
@@ -57,7 +56,6 @@ function normalizePatch(input: PatchInput): Record<string, unknown> {
     if (input[key] !== undefined) data[key] = input[key];
   }
   if (input.upworkFilters !== undefined) data.upworkFilters = input.upworkFilters;
-  if (input.baaeedFilters !== undefined) data.baaeedFilters = input.baaeedFilters;
   if (input.telegramBotToken !== undefined) {
     data.telegramBotToken = input.telegramBotToken === "" ? null : input.telegramBotToken;
   }
@@ -88,7 +86,6 @@ function sanitize(settings: Settings | null) {
     upworkTelegramThreshold: settings.upworkTelegramThreshold,
     baaeedTelegramThreshold: settings.baaeedTelegramThreshold,
     upworkFilters: settings.upworkFilters,
-    baaeedFilters: settings.baaeedFilters,
     timezone: settings.timezone,
     maxJobsPerCheck: settings.maxJobsPerCheck,
     historyRetentionDays: settings.historyRetentionDays,
