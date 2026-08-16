@@ -1,24 +1,25 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Prisma, UpworkJob, BaaeedJob } from "@prisma/client";
+import type { JobStatus, Prisma, UpworkJob, BaaeedJob, WwrJob } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
 
 // Shared JSON shape used by the jobs list API, the SSR jobs page and the
-// client-side jobs table. Because Upwork and Baaeed store slightly different
-// fields (postedAt/upworkUrl vs publishedAt/url), every layer must normalize
-// through serializeJob rather than passing raw model rows to the client.
+// client-side jobs table. Because Upwork, Baaeed and WWR store slightly
+// different fields (postedAt/upworkUrl vs publishedAt/url), every layer must
+// normalize through serializeJob rather than passing raw model rows to the client.
 
-// Platform-dispatch helpers. Jobs live in two platform tables with the same
+// Platform-dispatch helpers. Jobs live in three platform tables with the same
 // shared shape; these helpers pick the right model so the AI pipeline, notify,
 // stats, archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob;
+export type AnyJob = UpworkJob | BaaeedJob | WwrJob;
 
 export function jobUrl(job: AnyJob): string {
   return "upworkUrl" in job ? job.upworkUrl : job.url;
 }
 
-// Upwork uses `postedAt` (nullable) for when the listing appeared; Baaeed uses
-// the always-set `publishedAt`. Fall back to firstSeenAt if postedAt is missing.
+// Upwork uses `postedAt` (nullable) for when the listing appeared; Baaeed and
+// WWR use the always-set `publishedAt`. Fall back to firstSeenAt if postedAt is
+// missing.
 export function jobPublishedAt(job: AnyJob): Date {
   if ("postedAt" in job) return job.postedAt ?? job.firstSeenAt;
   return job.publishedAt;
@@ -28,9 +29,13 @@ export async function findJob(
   platform: PlatformSlug,
   id: string
 ): Promise<AnyJob | null> {
-  return platform === "upwork"
-    ? prisma.upworkJob.findUnique({ where: { id } })
-    : prisma.baaeedJob.findUnique({ where: { id } });
+  if (platform === "upwork") {
+    return prisma.upworkJob.findUnique({ where: { id } });
+  }
+  if (platform === "wwr") {
+    return prisma.wwrJob.findUnique({ where: { id } });
+  }
+  return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
 export async function updateJob(
@@ -38,18 +43,26 @@ export async function updateJob(
   id: string,
   data: Prisma.UpworkJobUpdateInput
 ) {
-  return platform === "upwork"
-    ? prisma.upworkJob.update({ where: { id }, data })
-    : prisma.baaeedJob.update({ where: { id }, data });
+  if (platform === "upwork") {
+    return prisma.upworkJob.update({ where: { id }, data });
+  }
+  if (platform === "wwr") {
+    return prisma.wwrJob.update({ where: { id }, data });
+  }
+  return prisma.baaeedJob.update({ where: { id }, data });
 }
 
 export async function countJobs(
   platform: PlatformSlug,
   where: Prisma.BaaeedJobWhereInput
 ) {
-  return platform === "upwork"
-    ? prisma.upworkJob.count({ where: where as Prisma.UpworkJobWhereInput })
-    : prisma.baaeedJob.count({ where });
+  if (platform === "upwork") {
+    return prisma.upworkJob.count({ where: where as Prisma.UpworkJobWhereInput });
+  }
+  if (platform === "wwr") {
+    return prisma.wwrJob.count({ where: where as Prisma.WwrJobWhereInput });
+  }
+  return prisma.baaeedJob.count({ where });
 }
 
 export interface ListJobsParams {
@@ -97,6 +110,20 @@ export async function listJobs(params: ListJobsParams) {
 
   if (publishedAfter) {
     where.publishedAt = { gte: publishedAfter };
+  }
+
+  if (platform === "wwr") {
+    const wwrWhere = where as Prisma.WwrJobWhereInput;
+    const [total, jobs] = await Promise.all([
+      prisma.wwrJob.count({ where: wwrWhere }),
+      prisma.wwrJob.findMany({
+        where: wwrWhere,
+        orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+    return { jobs, total };
   }
 
   const [total, jobs] = await Promise.all([

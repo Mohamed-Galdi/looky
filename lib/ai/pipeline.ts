@@ -41,9 +41,9 @@ export async function loadAiContext(): Promise<AiContext> {
     prisma.profile.findUnique({ where: { id: 1 } }),
   ]);
 
-  // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across both
-  // platforms, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied] = await Promise.all([
+  // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
+  // platform, injected into the system prompt placeholder for a consistent voice.
+  const [upworkApplied, baaeedApplied, wwrApplied] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -56,9 +56,15 @@ export async function loadAiContext(): Promise<AiContext> {
       take: 5,
       select: { proposal: true, appliedAt: true },
     }),
+    prisma.wwrJob.findMany({
+      where: { status: "APPLIED", proposal: { not: null } },
+      orderBy: { appliedAt: "desc" },
+      take: 5,
+      select: { proposal: true, appliedAt: true },
+    }),
   ]);
 
-  const recentProposals = [...upworkApplied, ...baaeedApplied]
+  const recentProposals = [...upworkApplied, ...baaeedApplied, ...wwrApplied]
     .filter((job) => job.proposal && job.appliedAt)
     .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
     .slice(0, 5)
@@ -260,6 +266,34 @@ function formatUpworkContext(job: UpworkPromptContext): string {
   return parts.length ? parts.join("\n") : "";
 }
 
+// WWR-specific prompt enrichment: region, country, state, category, type and
+// skills are appended so the AI can score with full context — same philosophy
+// as the Upwork context block. `expiresAt` tells the AI how long the listing
+// stays open.
+interface WwrPromptContext {
+  company: string | null;
+  region: string | null;
+  country: string | null;
+  state: string | null;
+  skills: unknown;
+  category: string | null;
+  type: string | null;
+  expiresAt: Date | null;
+}
+
+function formatWwrContext(job: WwrPromptContext): string {
+  const parts: string[] = [];
+  if (job.company) parts.push(`Company: ${job.company}`);
+  if (job.region) parts.push(`Region: ${job.region}`);
+  if (job.country) parts.push(`Country: ${job.country}`);
+  if (job.state) parts.push(`State: ${job.state}`);
+  if (job.category) parts.push(`Category: ${job.category}`);
+  if (job.type) parts.push(`Type: ${job.type}`);
+  if (Array.isArray(job.skills) && job.skills.length > 0) parts.push(`Skills: ${job.skills.join(", ")}`);
+  if (job.expiresAt) parts.push(`Listing expires: ${job.expiresAt.toISOString()}`);
+  return parts.length ? parts.join("\n") : "";
+}
+
 async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<PromptJobLike | null> {
   if (platform === "upwork") {
     const job = await prisma.upworkJob.findUnique({ where: { id: jobId } });
@@ -270,6 +304,19 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
       description: job.description,
       keywordScore: job.keywordScore,
       platformContext: formatUpworkContext(job),
+    };
+  }
+
+  if (platform === "wwr") {
+    const job = await prisma.wwrJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return {
+      title: job.title,
+      platform: "wwr",
+      company: job.company,
+      description: job.description,
+      keywordScore: job.keywordScore,
+      platformContext: formatWwrContext(job),
     };
   }
 

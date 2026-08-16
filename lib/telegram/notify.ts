@@ -29,7 +29,9 @@ export async function maybeNotifyJob(
   const found =
     platform === "upwork"
       ? await prisma.upworkJob.findUnique({ where: { id: jobId } })
-      : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+      : platform === "wwr"
+        ? await prisma.wwrJob.findUnique({ where: { id: jobId } })
+        : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
   if (!found || found.aiScore === null || found.notified) {
     return { sent: false, skipped: true, error: null };
@@ -53,10 +55,15 @@ export async function maybeNotifyJob(
           where: { id: jobId, notified: false },
           data: { notified: true },
         })
-      : await prisma.baaeedJob.updateMany({
-          where: { id: jobId, notified: false },
-          data: { notified: true },
-        });
+      : platform === "wwr"
+        ? await prisma.wwrJob.updateMany({
+            where: { id: jobId, notified: false },
+            data: { notified: true },
+          })
+        : await prisma.baaeedJob.updateMany({
+            where: { id: jobId, notified: false },
+            data: { notified: true },
+          });
   if (claim.count === 0) {
     return { sent: false, skipped: true, error: null };
   }
@@ -94,6 +101,11 @@ export async function maybeNotifyJob(
     // Send failed — release the claim so a later check retries.
     if (platform === "upwork") {
       await prisma.upworkJob.updateMany({
+        where: { id: jobId, notified: true },
+        data: { notified: false },
+      });
+    } else if (platform === "wwr") {
+      await prisma.wwrJob.updateMany({
         where: { id: jobId, notified: true },
         data: { notified: false },
       });

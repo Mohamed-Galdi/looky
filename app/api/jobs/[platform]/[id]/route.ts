@@ -46,7 +46,9 @@ export async function PATCH(
     const job =
       platform === "upwork"
         ? await prisma.upworkJob.update({ where: { id }, data })
-        : await prisma.baaeedJob.update({ where: { id }, data });
+        : platform === "wwr"
+          ? await prisma.wwrJob.update({ where: { id }, data })
+          : await prisma.baaeedJob.update({ where: { id }, data });
     return NextResponse.json({ job });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {

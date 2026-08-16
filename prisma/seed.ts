@@ -29,6 +29,8 @@ async function main() {
       },
       baaeedKeywordThreshold: 30,
       baaeedTelegramThreshold: 70,
+      wwrKeywordThreshold: 30,
+      wwrTelegramThreshold: 70,
       timezone: "Africa/Casablanca",
       maxJobsPerCheck: 10,
       historyRetentionDays: null,
@@ -319,7 +321,24 @@ I'm open to a wide range of remote opportunities where I can contribute my techn
     },
   });
 
-  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed feed, and synced global ScoringRule rows.");
+  // We Work Remotely's RSS feed, registered by seed so the platform works out
+  // of the box.
+  await prisma.feed.upsert({
+    where: { platform: "wwr" },
+    update: {
+      name: "We Work Remotely",
+      rssUrl: "https://weworkremotely.com/remote-jobs.rss",
+      enabled: true,
+    },
+    create: {
+      name: "We Work Remotely",
+      platform: "wwr",
+      rssUrl: "https://weworkremotely.com/remote-jobs.rss",
+      enabled: true,
+    },
+  });
+
+  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed + WWR feeds, and synced global ScoringRule rows.");
 }
 
 main()

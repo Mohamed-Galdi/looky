@@ -14,6 +14,8 @@ export default async function ThresholdsSettingsPage() {
     upworkTelegramThreshold: settings?.upworkTelegramThreshold ?? 70,
     baaeedKeywordThreshold: settings?.baaeedKeywordThreshold ?? 30,
     baaeedTelegramThreshold: settings?.baaeedTelegramThreshold ?? 70,
+    wwrKeywordThreshold: settings?.wwrKeywordThreshold ?? 30,
+    wwrTelegramThreshold: settings?.wwrTelegramThreshold ?? 70,
   };
 
   return <ThresholdsForm initial={initial} />;

@@ -2,12 +2,12 @@
 // fetch → normalize → filter → score → store pipeline. The shared core (AI,
 // Telegram, stats) keys off the `PlatformSlug` discriminator.
 
-export type PlatformSlug = "upwork" | "baaeed";
+export type PlatformSlug = "upwork" | "baaeed" | "wwr";
 
-export const PLATFORMS: PlatformSlug[] = ["upwork", "baaeed"];
+export const PLATFORMS: PlatformSlug[] = ["upwork", "baaeed", "wwr"];
 
 export function isPlatformSlug(value: string | undefined | null): value is PlatformSlug {
-  return value === "upwork" || value === "baaeed";
+  return value === "upwork" || value === "baaeed" || value === "wwr";
 }
 
 // Upwork filter shape. `keywords` doubles as the search query for the Upwork API
@@ -71,11 +71,16 @@ export interface ThresholdsLike {
   upworkTelegramThreshold?: number | null;
   baaeedKeywordThreshold?: number | null;
   baaeedTelegramThreshold?: number | null;
+  wwrKeywordThreshold?: number | null;
+  wwrTelegramThreshold?: number | null;
 }
 
 export function keywordThresholdFor(settings: ThresholdsLike | null, platform: PlatformSlug): number {
   if (platform === "upwork") {
     return settings?.upworkKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
+  }
+  if (platform === "wwr") {
+    return settings?.wwrKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
   }
   return settings?.baaeedKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
 }
@@ -83,6 +88,9 @@ export function keywordThresholdFor(settings: ThresholdsLike | null, platform: P
 export function telegramThresholdFor(settings: ThresholdsLike | null, platform: PlatformSlug): number {
   if (platform === "upwork") {
     return settings?.upworkTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
+  }
+  if (platform === "wwr") {
+    return settings?.wwrTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
   }
   return settings?.baaeedTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
 }

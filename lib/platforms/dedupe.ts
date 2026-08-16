@@ -1,5 +1,7 @@
 // Dedup per platform. Upwork dedupes on the unique external id; Baaeed falls
-// back to (title, publishedAt) because its RSS items carry no guid.
+// back to (title, publishedAt) because its RSS items carry no guid. WWR always
+// carries a guid (== link), so it dedupes on that, falling back to
+// (titleNormalized, publishedAt) like Baaeed when the guid is missing.
 
 import { prisma } from "@/lib/db/prisma";
 import { normalizeTitle } from "@/lib/dedupe/matcher";
@@ -59,6 +61,53 @@ export async function matchExistingBaaeedJob(item: BaaeedItemLike): Promise<{ id
   }
 
   await prisma.baaeedJob.update({
+    where: { id: existing.id },
+    data: { lastSeenAt: new Date() },
+  });
+  return existing;
+}
+
+export interface WwrItemLike {
+  externalId?: string | null;
+  title: string;
+  company?: string | null;
+  publishedAt: Date;
+}
+
+/**
+ * Returns the existing WWR job when the incoming item is a duplicate (bumping
+ * lastSeenAt), or null when it should be inserted.
+ *
+ * 1. if the feed guid/link (externalId) is present, match on it (unique)
+ * 2. else match on (titleNormalized, publishedAt); same title+time with a
+ *    different company is treated as a genuine repost → new job.
+ */
+export async function matchExistingWwrJob(item: WwrItemLike): Promise<{ id: string } | null> {
+  const titleNormalized = normalizeTitle(item.title);
+
+  if (item.externalId) {
+    const existing = await prisma.wwrJob.findUnique({ where: { externalId: item.externalId } });
+    if (existing) {
+      await prisma.wwrJob.update({
+        where: { id: existing.id },
+        data: { lastSeenAt: new Date() },
+      });
+      return existing;
+    }
+  }
+
+  const existing = await prisma.wwrJob.findFirst({
+    where: { titleNormalized, publishedAt: item.publishedAt },
+  });
+  if (!existing) return null;
+
+  const itemCompany = item.company?.trim().toLowerCase();
+  const existingCompany = existing.company?.trim().toLowerCase();
+  if (itemCompany && existingCompany && itemCompany !== existingCompany) {
+    return null;
+  }
+
+  await prisma.wwrJob.update({
     where: { id: existing.id },
     data: { lastSeenAt: new Date() },
   });

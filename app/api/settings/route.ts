@@ -19,8 +19,10 @@ const settingsPatchSchema = z.object({
   summaryPrompt: z.string().nullable().optional(),
   upworkKeywordThreshold: z.number().int().min(0).max(1000).optional(),
   baaeedKeywordThreshold: z.number().int().min(0).max(1000).optional(),
+  wwrKeywordThreshold: z.number().int().min(0).max(1000).optional(),
   upworkTelegramThreshold: z.number().int().min(0).max(100).optional(),
   baaeedTelegramThreshold: z.number().int().min(0).max(100).optional(),
+  wwrTelegramThreshold: z.number().int().min(0).max(100).optional(),
   upworkFilters: z.record(z.string(), z.unknown()).optional(),
   telegramBotToken: z.string().trim().nullable().optional(),
   telegramChatId: z.string().trim().nullable().optional(),
@@ -50,8 +52,10 @@ function normalizePatch(input: PatchInput): Record<string, unknown> {
   for (const key of [
     "upworkKeywordThreshold",
     "baaeedKeywordThreshold",
+    "wwrKeywordThreshold",
     "upworkTelegramThreshold",
     "baaeedTelegramThreshold",
+    "wwrTelegramThreshold",
   ] as const) {
     if (input[key] !== undefined) data[key] = input[key];
   }
@@ -83,8 +87,10 @@ function sanitize(settings: Settings | null) {
     summaryPrompt: settings.summaryPrompt,
     upworkKeywordThreshold: settings.upworkKeywordThreshold,
     baaeedKeywordThreshold: settings.baaeedKeywordThreshold,
+    wwrKeywordThreshold: settings.wwrKeywordThreshold,
     upworkTelegramThreshold: settings.upworkTelegramThreshold,
     baaeedTelegramThreshold: settings.baaeedTelegramThreshold,
+    wwrTelegramThreshold: settings.wwrTelegramThreshold,
     upworkFilters: settings.upworkFilters,
     timezone: settings.timezone,
     maxJobsPerCheck: settings.maxJobsPerCheck,

@@ -5,12 +5,13 @@ import { telegramThresholdFor } from "@/lib/platforms/types";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Count jobs still awaiting review (not applied, not ignored/archived), across
-// both platforms. Covers the pre-AI states (NEW/PROCESSING/AI_FAILED) plus READY
+// all platforms. Covers the pre-AI states (NEW/PROCESSING/AI_FAILED) plus READY
 // once the AI pipeline exists — "New Jobs" means "needs my attention".
 export async function getStatsOverview() {
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
   const upworkThreshold = telegramThresholdFor(settings, "upwork");
   const baaeedThreshold = telegramThresholdFor(settings, "baaeed");
+  const wwrThreshold = telegramThresholdFor(settings, "wwr");
 
   const unreviewed = [JobStatus.NEW, JobStatus.PROCESSING, JobStatus.AI_FAILED, JobStatus.READY];
   const since30d = new Date(Date.now() - 30 * DAY_MS);
@@ -19,25 +20,36 @@ export async function getStatsOverview() {
   const [
     upworkNew,
     baaeedNew,
+    wwrNew,
     upworkHigh,
     baaeedHigh,
+    wwrHigh,
     upworkApplied,
     baaeedApplied,
+    wwrApplied,
     upworkAvg,
     baaeedAvg,
+    wwrAvg,
   ] = await Promise.all([
     prisma.upworkJob.count({ where: { status: { in: unreviewed } } }),
     prisma.baaeedJob.count({ where: { status: { in: unreviewed } } }),
+    prisma.wwrJob.count({ where: { status: { in: unreviewed } } }),
     prisma.upworkJob.count({
       where: { status: JobStatus.READY, aiScore: { gte: upworkThreshold } },
     }),
     prisma.baaeedJob.count({
       where: { status: JobStatus.READY, aiScore: { gte: baaeedThreshold } },
     }),
+    prisma.wwrJob.count({
+      where: { status: JobStatus.READY, aiScore: { gte: wwrThreshold } },
+    }),
     prisma.upworkJob.count({
       where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } },
     }),
     prisma.baaeedJob.count({
+      where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } },
+    }),
+    prisma.wwrJob.count({
       where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } },
     }),
     prisma.upworkJob.aggregate({
@@ -56,33 +68,44 @@ export async function getStatsOverview() {
         firstSeenAt: { gte: since30d },
       },
     }),
+    prisma.wwrJob.aggregate({
+      _avg: { aiScore: true },
+      _count: { aiScore: true },
+      where: {
+        status: { in: [JobStatus.READY, JobStatus.APPLIED] },
+        firstSeenAt: { gte: since30d },
+      },
+    }),
   ]);
 
   const upworkScored = upworkAvg._count.aiScore;
   const baaeedScored = baaeedAvg._count.aiScore;
-  const totalScored = upworkScored + baaeedScored;
+  const wwrScored = wwrAvg._count.aiScore;
+  const totalScored = upworkScored + baaeedScored + wwrScored;
   const avgAiScore =
     totalScored > 0
       ? ((upworkAvg._avg.aiScore ?? 0) * upworkScored +
-          (baaeedAvg._avg.aiScore ?? 0) * baaeedScored) /
+          (baaeedAvg._avg.aiScore ?? 0) * baaeedScored +
+          (wwrAvg._avg.aiScore ?? 0) * wwrScored) /
         totalScored
       : null;
 
   return {
-    newJobs: upworkNew + baaeedNew,
-    highScore: upworkHigh + baaeedHigh,
-    appliedThisWeek: upworkApplied + baaeedApplied,
+    newJobs: upworkNew + baaeedNew + wwrNew,
+    highScore: upworkHigh + baaeedHigh + wwrHigh,
+    appliedThisWeek: upworkApplied + baaeedApplied + wwrApplied,
     avgAiScore,
     upworkThreshold,
     baaeedThreshold,
+    wwrThreshold,
   };
 }
 
-// Jobs discovered per day over the last 30 days across both platforms,
+// Jobs discovered per day over the last 30 days across all platforms,
 // including empty days, keyed by UTC date (YYYY-MM-DD).
 export async function getDiscovered30d() {
   const since = new Date(Date.now() - 30 * DAY_MS);
-  const [upwork, baaeed] = await Promise.all([
+  const [upwork, baaeed, wwr] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { firstSeenAt: { gte: since } },
       select: { firstSeenAt: true },
@@ -91,10 +114,14 @@ export async function getDiscovered30d() {
       where: { firstSeenAt: { gte: since } },
       select: { firstSeenAt: true },
     }),
+    prisma.wwrJob.findMany({
+      where: { firstSeenAt: { gte: since } },
+      select: { firstSeenAt: true },
+    }),
   ]);
 
   const counts = new Map<string, number>();
-  for (const job of [...upwork, ...baaeed]) {
+  for (const job of [...upwork, ...baaeed, ...wwr]) {
     const key = job.firstSeenAt.toISOString().slice(0, 10);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
@@ -109,7 +136,7 @@ export async function getDiscovered30d() {
 
 // Applications grouped by platform, most applied first.
 export async function getApplicationsByPlatform() {
-  const [upwork, baaeed] = await Promise.all([
+  const [upwork, baaeed, wwr] = await Promise.all([
     prisma.upworkJob.groupBy({
       by: ["status"],
       where: { status: JobStatus.APPLIED },
@@ -120,11 +147,17 @@ export async function getApplicationsByPlatform() {
       where: { status: JobStatus.APPLIED },
       _count: { _all: true },
     }),
+    prisma.wwrJob.groupBy({
+      by: ["status"],
+      where: { status: JobStatus.APPLIED },
+      _count: { _all: true },
+    }),
   ]);
 
   const rows = [
     { platform: "upwork", count: upwork[0]?._count._all ?? 0 },
     { platform: "baaeed", count: baaeed[0]?._count._all ?? 0 },
+    { platform: "wwr", count: wwr[0]?._count._all ?? 0 },
   ].filter((row) => row.count > 0);
 
   return rows.sort((a, b) => b.count - a.count);

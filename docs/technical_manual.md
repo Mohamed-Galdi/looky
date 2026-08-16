@@ -81,7 +81,7 @@ GitHub Actions POSTs every hour with `Authorization: Bearer $CRON_SECRET`. For e
 4. Above-threshold jobs run `processJobWithAi()` sequentially, capped at `maxJobsPerCheck` (remaining stay `NEW` for next run).
 5. After each AI run, `maybeNotifyJob()` may fire Telegram.
 
-Errors are isolated per feed (`errors[]` array in the response) — one broken feed never stops the others. Response JSON: `{ok, feedsProcessed, platformsProcessed, jobsCreated, jobsDuplicated, jobsIgnored, jobsAiProcessed, jobsAiFailed, jobsNotified, jobsBackfilled, errors}`. `feedsProcessed` counts only enabled Baaeed RSS feeds; `platformsProcessed` counts how many platform pipelines ran (`baaeed` when it has enabled feeds, `upwork` when the API is configured) — a value of 0–2.
+Errors are isolated per feed (`errors[]` array in the response) — one broken feed never stops the others. Response JSON: `{ok, feedsProcessed, platformsProcessed, jobsCreated, jobsDuplicated, jobsIgnored, jobsAiProcessed, jobsAiFailed, jobsNotified, jobsBackfilled, errors}`. RSS feeds are routed to their own platform pipeline by `Feed.platform` (`baaeed` → `baaeed_jobs`, `wwr` → `wwr_jobs`); `platformsProcessed` counts how many platform pipelines ran (`baaeed`/`wwr` when they have enabled feeds, `upwork` when the API is configured) — a value of 0–3.
 
 ### 5.1 Dedup (lib/dedupe/matcher.ts) — spec §5
 

@@ -7,6 +7,7 @@ import { normalizeTitle } from "@/lib/dedupe/matcher";
 import {
   matchExistingBaaeedJob,
   matchExistingUpworkJob,
+  matchExistingWwrJob,
 } from "@/lib/platforms/dedupe";
 import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
@@ -85,9 +86,18 @@ export async function POST(request: NextRequest) {
   const backfillCounters = { backfilled: 0 };
   const errors: RunError[] = [];
 
-  // Baaeed and Upwork run independently: a failure on one platform must never
-  // stop the other. Scoring rules are global — the same set applies to both.
+  // Baaeed, WWR and Upwork run independently: a failure on one platform must
+  // never stop the others. Scoring rules are global — the same set applies to
+  // every platform.
   await runBaaeedPipeline({
+    rules: allRules,
+    settings,
+    budget,
+    counters,
+    errors,
+  });
+
+  await runWwrPipeline({
     rules: allRules,
     settings,
     budget,
@@ -134,10 +144,11 @@ async function backfillNotifications(
     const thresholds = {
       upwork: telegramThresholdFor(settings, "upwork"),
       baaeed: telegramThresholdFor(settings, "baaeed"),
+      wwr: telegramThresholdFor(settings, "wwr"),
     };
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
-    const [upworkBacklog, baaeedBacklog] = await Promise.all([
+    const [upworkBacklog, baaeedBacklog, wwrBacklog] = await Promise.all([
       prisma.upworkJob.findMany({
         where: {
           notified: false,
@@ -158,6 +169,16 @@ async function backfillNotifications(
         take: 5,
         select: { id: true },
       }),
+      prisma.wwrJob.findMany({
+        where: {
+          notified: false,
+          status: { in: statuses },
+          aiScore: { not: null, gte: thresholds.wwr },
+        },
+        orderBy: { firstSeenAt: "asc" },
+        take: 5,
+        select: { id: true },
+      }),
     ]);
 
     for (const { id } of upworkBacklog) {
@@ -167,6 +188,11 @@ async function backfillNotifications(
     }
     for (const { id } of baaeedBacklog) {
       const notify = await maybeNotifyJob(id, "baaeed");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of wwrBacklog) {
+      const notify = await maybeNotifyJob(id, "wwr");
       if (notify.sent) counters.backfilled += 1;
       else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
     }
@@ -202,7 +228,7 @@ async function runBaaeedPipeline(opts: {
   errors: RunError[];
 }) {
   const feeds = await prisma.feed.findMany({
-    where: { enabled: true },
+    where: { enabled: true, platform: "baaeed" },
     orderBy: { createdAt: "asc" },
   });
 
@@ -266,6 +292,99 @@ async function runBaaeedPipeline(opts: {
         error: error instanceof Error ? error.message : String(error),
       });
       console.error(`[cron/check] baaeed feed "${feed.name}" failed:`, error);
+    }
+  }
+}
+
+// We Work Remotely titles use "Company: Role" — the first colon separates the
+// company from the role. Returns null when there's no usable prefix.
+function parseWwrCompany(title: string): string | null {
+  const idx = title.indexOf(":");
+  if (idx <= 0) return null;
+  const company = title.slice(0, idx).trim();
+  return company || null;
+}
+
+async function runWwrPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  const feeds = await prisma.feed.findMany({
+    where: { enabled: true, platform: "wwr" },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const keywordThreshold = keywordThresholdFor(opts.settings, "wwr");
+  const now = new Date();
+
+  // "Processed" means the platform had work this run and the pipeline ran.
+  if (feeds.length > 0) opts.counters.platformsProcessed += 1;
+
+  for (const feed of feeds) {
+    try {
+      const { items } = await loadFeed(feed.rssUrl);
+
+      for (const item of items) {
+        const existing = await matchExistingWwrJob(item);
+        if (existing) {
+          opts.counters.duplicated += 1;
+          continue;
+        }
+
+        const keywordScore = scoreJob(
+          { title: item.title, description: item.description },
+          opts.rules
+        );
+        const belowThreshold = keywordScore < keywordThreshold;
+
+        const job = await prisma.wwrJob.create({
+          data: {
+            externalId: item.externalId ?? null,
+            title: item.title,
+            titleNormalized: normalizeTitle(item.title),
+            company: parseWwrCompany(item.title),
+            url: item.url,
+            description: item.description,
+            descriptionHtml: item.descriptionHtml ?? null,
+            region: item.region ?? null,
+            country: item.country ?? null,
+            state: item.state ?? null,
+            skills: (item.skills ?? undefined) as Prisma.InputJsonValue | undefined,
+            category: item.category ?? null,
+            type: item.type ?? null,
+            publishedAt: item.publishedAt,
+            expiresAt: item.expiresAt ?? null,
+            keywordScore,
+            status: belowThreshold ? "IGNORED" : "NEW",
+            ignoreReason: belowThreshold ? "low_score" : null,
+          },
+        });
+        opts.counters.created += 1;
+
+        if (belowThreshold) {
+          opts.counters.ignored += 1;
+          continue;
+        }
+
+        await processNewJob({ jobId: job.id, platform: "wwr", budget: opts.budget, counters: opts.counters });
+      }
+
+      await prisma.feed.update({
+        where: { id: feed.id },
+        data: { lastCheckedAt: now },
+      });
+      opts.counters.feedsProcessed += 1;
+    } catch (error) {
+      // Isolate errors per feed — a broken feed must not stop the others.
+      opts.errors.push({
+        platform: "wwr",
+        source: feed.name,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      console.error(`[cron/check] wwr feed "${feed.name}" failed:`, error);
     }
   }
 }

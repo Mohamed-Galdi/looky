@@ -11,6 +11,8 @@ export interface ThresholdsData {
   upworkTelegramThreshold: number;
   baaeedKeywordThreshold: number;
   baaeedTelegramThreshold: number;
+  wwrKeywordThreshold: number;
+  wwrTelegramThreshold: number;
 }
 
 interface ThresholdsFormProps {
@@ -61,7 +63,7 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
         </div>
       )}
 
-      <div className="grid gap-6 sm:grid-cols-2">
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
           <div>
             <h2 className="text-lg font-semibold">Upwork</h2>
@@ -132,6 +134,45 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
               max="100"
               value={form.baaeedTelegramThreshold}
               onChange={(e) => update("baaeedTelegramThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum AI score before a Telegram message is sent.
+            </p>
+          </div>
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
+          <div>
+            <h2 className="text-lg font-semibold">We Work Remotely</h2>
+            <p className="text-sm text-muted-foreground">
+              Gates for WWR listings — no filters, pure keyword score.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-wwr-keyword">Keyword threshold</Label>
+            <Input
+              id="threshold-wwr-keyword"
+              type="number"
+              min="0"
+              max="1000"
+              value={form.wwrKeywordThreshold}
+              onChange={(e) => update("wwrKeywordThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum keyword score before a job reaches the AI scan.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-wwr-notify">Notification threshold</Label>
+            <Input
+              id="threshold-wwr-notify"
+              type="number"
+              min="0"
+              max="100"
+              value={form.wwrTelegramThreshold}
+              onChange={(e) => update("wwrTelegramThreshold", Number(e.target.value) || 0)}
               className="max-w-32 tabular-nums"
             />
             <p className="text-xs text-muted-foreground">

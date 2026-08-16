@@ -22,7 +22,9 @@ export async function POST(
   const job =
     platformSlug === "upwork"
       ? await prisma.upworkJob.findUnique({ where: { id } })
-      : await prisma.baaeedJob.findUnique({ where: { id } });
+      : platformSlug === "wwr"
+        ? await prisma.wwrJob.findUnique({ where: { id } })
+        : await prisma.baaeedJob.findUnique({ where: { id } });
   if (!job) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
@@ -34,7 +36,9 @@ export async function POST(
   const updated =
     platformSlug === "upwork"
       ? await prisma.upworkJob.findUnique({ where: { id } })
-      : await prisma.baaeedJob.findUnique({ where: { id } });
+      : platformSlug === "wwr"
+        ? await prisma.wwrJob.findUnique({ where: { id } })
+        : await prisma.baaeedJob.findUnique({ where: { id } });
 
   return NextResponse.json({ result, notify, job: updated });
 }
