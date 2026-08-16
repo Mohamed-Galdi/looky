@@ -57,12 +57,13 @@ export interface ListJobsParams {
   status?: string;
   minAiScore?: number;
   search?: string;
+  publishedAfter?: Date;
   page: number;
   pageSize: number;
 }
 
 export async function listJobs(params: ListJobsParams) {
-  const { platform, status, minAiScore, search, page, pageSize } = params;
+  const { platform, status, minAiScore, search, publishedAfter, page, pageSize } = params;
 
   const where: Prisma.BaaeedJobWhereInput = {
     // ARCHIVED is hidden from default views (spec §4.1) — only visible when
@@ -74,6 +75,14 @@ export async function listJobs(params: ListJobsParams) {
 
   if (platform === "upwork") {
     const upworkWhere = where as Prisma.UpworkJobWhereInput;
+    // Upwork's published date is `postedAt`, falling back to `firstSeenAt`
+    // when missing — mirrors jobPublishedAt.
+    if (publishedAfter) {
+      upworkWhere.OR = [
+        { postedAt: { gte: publishedAfter } },
+        { postedAt: null, firstSeenAt: { gte: publishedAfter } },
+      ];
+    }
     const [total, jobs] = await Promise.all([
       prisma.upworkJob.count({ where: upworkWhere }),
       prisma.upworkJob.findMany({
@@ -84,6 +93,10 @@ export async function listJobs(params: ListJobsParams) {
       }),
     ]);
     return { jobs, total };
+  }
+
+  if (publishedAfter) {
+    where.publishedAt = { gte: publishedAfter };
   }
 
   const [total, jobs] = await Promise.all([

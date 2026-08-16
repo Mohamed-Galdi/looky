@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db/prisma";
 import { listJobs, serializeJob } from "@/lib/jobs";
+import { startOfTodayUtc } from "@/lib/dates";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
 import { JobsPlatformTabs } from "@/components/jobs/jobs-platform-tabs";
 import { JobsTable } from "@/components/jobs/jobs-table";
@@ -19,10 +20,15 @@ export default async function JobsPage({
   const raw = (await searchParams).platform?.toLowerCase() ?? "upwork";
   const platform: PlatformSlug = isPlatformSlug(raw) ? raw : "upwork";
 
-  const [{ jobs, total }, settings] = await Promise.all([
-    listJobs({ platform, page: 1, pageSize: PAGE_SIZE }),
-    prisma.settings.findUnique({ where: { id: 1 } }),
-  ]);
+  const settings = await prisma.settings.findUnique({ where: { id: 1 } });
+  const timezone = settings?.timezone ?? "UTC";
+
+  const { jobs, total } = await listJobs({
+    platform,
+    page: 1,
+    pageSize: PAGE_SIZE,
+    publishedAfter: startOfTodayUtc(timezone),
+  });
 
   return (
     <div className="space-y-6">
@@ -41,7 +47,7 @@ export default async function JobsPage({
         initialJobs={jobs.map((job) => serializeJob(platform, job))}
         initialTotal={total}
         pageSize={PAGE_SIZE}
-        timezone={settings?.timezone ?? "UTC"}
+        timezone={timezone}
       />
     </div>
   );

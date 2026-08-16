@@ -18,6 +18,7 @@ const jobsQuerySchema = z.object({
   status: z.enum(jobStatuses).optional(),
   minAiScore: z.coerce.number().int().min(0).optional(),
   search: z.string().trim().optional(),
+  publishedAfter: z.string().datetime().optional(),
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(25),
 });
@@ -34,7 +35,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unsupported platform" }, { status: 400 });
   }
 
-  const { jobs, total } = await listJobs({ ...parsed.data, platform });
+  const { jobs, total } = await listJobs({
+    ...parsed.data,
+    platform,
+    publishedAfter: parsed.data.publishedAfter ? new Date(parsed.data.publishedAfter) : undefined,
+  });
   const slug = platform as PlatformSlug;
   return NextResponse.json({
     jobs: jobs.map((job) => serializeJob(slug, job)),

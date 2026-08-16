@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { startOfTodayUtc } from "@/lib/dates";
 import type { JobsTableJob } from "@/lib/jobs";
 import type { PlatformSlug } from "@/lib/platforms/types";
 import { Button } from "@/components/ui/button";
@@ -52,12 +53,29 @@ interface JobsTableProps {
 
 const ALL_STATUSES: JobStatus[] = ["NEW", "PROCESSING", "AI_FAILED", "READY", "APPLIED", "IGNORED", "ARCHIVED"];
 
+const MAX_TITLE_CHARS = 60;
+
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max).trimEnd()}...`;
+}
+
+type DateFilter = "today" | "all";
+
+interface JobsTableFilters {
+  page: number;
+  status: string;
+  search: string;
+  dateFilter: DateFilter;
+}
+
 export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timezone }: JobsTableProps) {
   const [jobs, setJobs] = useState(initialJobs);
   const [total, setTotal] = useState(initialTotal);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>("");
   const [search, setSearch] = useState("");
+  const [dateFilter, setDateFilter] = useState<DateFilter>("today");
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -78,7 +96,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
   );
 
   const refresh = useCallback(
-    async (filters: { page: number; status: string; search: string }) => {
+    async (filters: JobsTableFilters) => {
       setLoading(true);
       setActionError(null);
       try {
@@ -88,6 +106,9 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
         params.set("pageSize", String(pageSize));
         if (filters.status) params.set("status", filters.status);
         if (filters.search) params.set("search", filters.search);
+        if (filters.dateFilter === "today") {
+          params.set("publishedAfter", startOfTodayUtc(timezone).toISOString());
+        }
 
         const res = await fetch(`/api/jobs?${params.toString()}`);
         if (!res.ok) throw new Error(`Request failed (${res.status})`);
@@ -100,22 +121,24 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
         setLoading(false);
       }
     },
-    [pageSize, platform]
+    [pageSize, platform, timezone]
   );
 
   const applyFilters = useCallback(
-    (next: { page?: number; status?: string; search?: string }) => {
-      const filters = {
+    (next: Partial<JobsTableFilters>) => {
+      const filters: JobsTableFilters = {
         page: next.page ?? page,
         status: next.status ?? status,
         search: next.search ?? search,
+        dateFilter: next.dateFilter ?? dateFilter,
       };
       setPage(filters.page);
       setStatus(filters.status);
       setSearch(filters.search);
+      setDateFilter(filters.dateFilter);
       refresh(filters);
     },
-    [page, status, search, refresh]
+    [page, status, search, dateFilter, refresh]
   );
 
   const onSearchChange = (value: string) => {
@@ -131,10 +154,10 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
   // Jobs open in a new tab, so refetch the current page when the user returns
   // so newly-viewed jobs lose their unread styling (email-inbox behaviour).
   useEffect(() => {
-    const onFocus = () => refresh({ page, status, search });
+    const onFocus = () => refresh({ page, status, search, dateFilter });
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refresh, page, status, search]);
+  }, [refresh, page, status, search, dateFilter]);
 
   async function patchStatus(id: string, next: "APPLIED" | "IGNORED") {
     setPendingId(id);
@@ -146,7 +169,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
         body: JSON.stringify({ status: next }),
       });
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
-      await refresh({ page, status, search });
+      await refresh({ page, status, search, dateFilter });
     } catch {
       setActionError("Action failed. Try again.");
     } finally {
@@ -166,6 +189,24 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
             className="pl-8"
           />
         </div>
+        <div className="inline-flex rounded-lg border p-0.5">
+          {(["today", "all"] as const).map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => applyFilters({ page: 1, dateFilter: f })}
+              aria-pressed={dateFilter === f}
+              className={cn(
+                "rounded-md px-2.5 py-1 text-sm transition-colors",
+                dateFilter === f
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              )}
+            >
+              {f === "today" ? "Today" : "All"}
+            </button>
+          ))}
+        </div>
         <Select value={status} onValueChange={(v) => applyFilters({ page: 1, status: v })}>
           <SelectTrigger className="w-40" aria-label="Filter by status">
             <SelectValue placeholder="All statuses" />
@@ -179,11 +220,11 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
             ))}
           </SelectContent>
         </Select>
-        {status || search ? (
+        {status || search || dateFilter !== "today" ? (
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => applyFilters({ page: 1, status: "", search: "" })}
+            onClick={() => applyFilters({ page: 1, status: "", search: "", dateFilter: "today" })}
           >
             <X />
             Clear
@@ -227,9 +268,9 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
                     className={cn("cursor-pointer", unread && "bg-accent/40")}
                     onClick={() => window.open(`/jobs/${platform}/${job.id}`, "_blank", "noopener,noreferrer")}
                   >
-                    <TableCell className="max-w-96 truncate" dir="auto">
+                    <TableCell className="max-w-96 truncate whitespace-nowrap" dir="auto">
                       <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>
-                        <span className={cn(unread && "font-semibold")}>{job.title}</span>
+                        <span className={cn(unread && "font-semibold")}>{truncate(job.title, MAX_TITLE_CHARS)}</span>
                       </span>
                     </TableCell>
                     <TableCell className="max-w-44 truncate whitespace-nowrap text-muted-foreground">
