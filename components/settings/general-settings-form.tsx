@@ -214,7 +214,7 @@ export function GeneralSettingsForm({ initial }: GeneralSettingsFormProps) {
         <p className="text-sm font-medium">Check frequency</p>
         <p className="mt-1 text-sm text-muted-foreground">
           Checks are triggered by a GitHub Actions workflow that calls{" "}
-          <code className="rounded bg-muted px-1">POST /api/cron/check</code> every 10 minutes —
+          <code className="rounded bg-muted px-1">POST /api/cron/check</code> every hour —
           the same endpoint you can trigger manually. This setting is informational; the actual
           cadence lives in the workflow file, not here.
         </p>

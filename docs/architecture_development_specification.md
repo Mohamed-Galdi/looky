@@ -106,7 +106,7 @@ Scheduled checks are triggered only by a GitHub Actions workflow that POSTs to `
 name: Check feeds
 on:
   schedule:
-    - cron: "*/10 * * * *"   # every 10 minutes, UTC
+    - cron: "0 * * * *"   # every hour, UTC
   workflow_dispatch: {}       # allows manual trigger from the Actions tab
 
 jobs:

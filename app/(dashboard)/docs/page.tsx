@@ -60,7 +60,7 @@ const PIPELINE_STEPS = [
   {
     icon: Rss,
     title: "Fetch feeds",
-    text: "Every 10 minutes a scheduler calls the check endpoint, which pulls the latest items from all enabled feeds.",
+    text: "Every hour a scheduler calls the check endpoint, which pulls the latest items from all enabled feeds.",
   },
   {
     icon: TableProperties,

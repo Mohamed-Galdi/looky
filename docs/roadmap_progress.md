@@ -8,7 +8,7 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how i
 
 - **Phases 0–7 complete and verified.** Phase 7 (Profile editor, General tab, retention, dark mode) is implemented and verified locally — it deploys on the next push to `main` (Vercel auto-deploys).
 - **Live in production:** https://looky-jobs.vercel.app (Vercel, branch `main`, auto-deploys on push). `NEXT_PUBLIC_APP_URL` is set there — the "Open in Looky" deep link in Telegram messages is correct.
-- **Scheduled check running:** GitHub Actions "Check feeds" workflow runs every 10 min → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsAiProcessed":N,...}`.
+- **Scheduled check running:** GitHub Actions "Check feeds" workflow runs every hour → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsAiProcessed":N,...}`.
 - **AI pipeline live:** new above-threshold jobs are AI-scored on ingest (primary `openai/gpt-oss-20b:free`, fallback `nvidia/nemotron-3-super-120b-a12b:free`). All 18 jobs previously stuck `AI_FAILED` were reprocessed to `READY`.
 - **Telegram live:** test notification delivered end-to-end to a private chat. Bot token/chat ID live in the Settings row (survives redeploys, no env vars needed in prod).
 

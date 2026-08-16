@@ -18,7 +18,7 @@ async function main() {
       upworkKeywordThreshold: 30,
       upworkTelegramThreshold: 70,
       upworkFilters: {
-        keywords: "laravel, php, vue, mysql, javascript, typescript",
+        keywords: "web development",
         keywordsMode: "any",
         jobType: "",
         minBudget: 0,

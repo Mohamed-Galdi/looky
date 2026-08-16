@@ -4,7 +4,7 @@ Looky watches RSS feeds from freelance platforms, filters out noise with keyword
 
 ## How it works (the pipeline)
 
-1. Every 10 minutes a scheduler calls a check endpoint.
+1. Every hour a scheduler calls a check endpoint.
 2. Each enabled platform feed is fetched and new listings are stored (duplicates are skipped).
 3. Every new listing gets a **keyword score** from your scoring rules. Below the threshold → `Ignored`.
 4. Above-threshold listings are sent to an AI model, which returns a score (0–100), a summary, a reasoning, and a draft proposal. Results are stored per attempt (audit trail).

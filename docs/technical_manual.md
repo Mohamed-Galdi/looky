@@ -73,7 +73,7 @@ enum JobStatus { NEW PROCESSING AI_FAILED READY APPLIED IGNORED ARCHIVED }
 
 ## 5. The core pipeline (app/api/cron/check/route.ts)
 
-GitHub Actions POSTs every 10 min with `Authorization: Bearer $CRON_SECRET`. For each enabled feed:
+GitHub Actions POSTs every hour with `Authorization: Bearer $CRON_SECRET`. For each enabled feed:
 
 1. `loadFeed(rssUrl)` → fetch (15s timeout, browser UA) → `parseFeedXml` → normalized `RssItem[]` (`{externalId?, title, company?, url, description, publishedAt}`).
 2. Per item: `matchExistingJob(feedId, item)` — dedup (see §5.1). Duplicate → bump `lastSeenAt`, skip.
