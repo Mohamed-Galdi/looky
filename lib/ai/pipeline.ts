@@ -43,7 +43,7 @@ export async function loadAiContext(): Promise<AiContext> {
 
   // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
   // platform, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied, wwrApplied] = await Promise.all([
+  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -62,9 +62,15 @@ export async function loadAiContext(): Promise<AiContext> {
       take: 5,
       select: { proposal: true, appliedAt: true },
     }),
+    prisma.remotiveJob.findMany({
+      where: { status: "APPLIED", proposal: { not: null } },
+      orderBy: { appliedAt: "desc" },
+      take: 5,
+      select: { proposal: true, appliedAt: true },
+    }),
   ]);
 
-  const recentProposals = [...upworkApplied, ...baaeedApplied, ...wwrApplied]
+  const recentProposals = [...upworkApplied, ...baaeedApplied, ...wwrApplied, ...remotiveApplied]
     .filter((job) => job.proposal && job.appliedAt)
     .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
     .slice(0, 5)
@@ -294,6 +300,26 @@ function formatWwrContext(job: WwrPromptContext): string {
   return parts.length ? parts.join("\n") : "";
 }
 
+// Remotive-specific prompt enrichment: company, category, job type, salary and
+// location restriction give the AI full context for scoring.
+interface RemotivePromptContext {
+  companyName: string | null;
+  category: string | null;
+  jobType: string | null;
+  salary: string | null;
+  candidateRequiredLocation: string | null;
+}
+
+function formatRemotiveContext(job: RemotivePromptContext): string {
+  const parts: string[] = [];
+  if (job.companyName) parts.push(`Company: ${job.companyName}`);
+  if (job.category) parts.push(`Category: ${job.category}`);
+  if (job.jobType) parts.push(`Job type: ${job.jobType}`);
+  if (job.salary) parts.push(`Salary: ${job.salary}`);
+  if (job.candidateRequiredLocation) parts.push(`Location: ${job.candidateRequiredLocation}`);
+  return parts.length ? parts.join("\n") : "";
+}
+
 async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<PromptJobLike | null> {
   if (platform === "upwork") {
     const job = await prisma.upworkJob.findUnique({ where: { id: jobId } });
@@ -317,6 +343,19 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
       description: job.description,
       keywordScore: job.keywordScore,
       platformContext: formatWwrContext(job),
+    };
+  }
+
+  if (platform === "remotive") {
+    const job = await prisma.remotiveJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return {
+      title: job.title,
+      platform: "remotive",
+      company: job.companyName,
+      description: job.description,
+      keywordScore: job.keywordScore,
+      platformContext: formatRemotiveContext(job),
     };
   }
 

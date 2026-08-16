@@ -8,6 +8,7 @@ import {
   matchExistingBaaeedJob,
   matchExistingUpworkJob,
   matchExistingWwrJob,
+  matchExistingRemotiveJob,
 } from "@/lib/platforms/dedupe";
 import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
@@ -17,6 +18,7 @@ import {
   type PlatformSlug,
 } from "@/lib/platforms/types";
 import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
+import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
@@ -105,6 +107,14 @@ export async function POST(request: NextRequest) {
     errors,
   });
 
+  await runRemotivePipeline({
+    rules: allRules,
+    settings,
+    budget,
+    counters,
+    errors,
+  });
+
   await runUpworkPipeline({
     rules: allRules,
     settings,
@@ -145,10 +155,11 @@ async function backfillNotifications(
       upwork: telegramThresholdFor(settings, "upwork"),
       baaeed: telegramThresholdFor(settings, "baaeed"),
       wwr: telegramThresholdFor(settings, "wwr"),
+      remotive: telegramThresholdFor(settings, "remotive"),
     };
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
-    const [upworkBacklog, baaeedBacklog, wwrBacklog] = await Promise.all([
+    const [upworkBacklog, baaeedBacklog, wwrBacklog, remotiveBacklog] = await Promise.all([
       prisma.upworkJob.findMany({
         where: {
           notified: false,
@@ -179,6 +190,16 @@ async function backfillNotifications(
         take: 5,
         select: { id: true },
       }),
+      prisma.remotiveJob.findMany({
+        where: {
+          notified: false,
+          status: { in: statuses },
+          aiScore: { not: null, gte: thresholds.remotive },
+        },
+        orderBy: { firstSeenAt: "asc" },
+        take: 5,
+        select: { id: true },
+      }),
     ]);
 
     for (const { id } of upworkBacklog) {
@@ -193,6 +214,11 @@ async function backfillNotifications(
     }
     for (const { id } of wwrBacklog) {
       const notify = await maybeNotifyJob(id, "wwr");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of remotiveBacklog) {
+      const notify = await maybeNotifyJob(id, "remotive");
       if (notify.sent) counters.backfilled += 1;
       else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
     }
@@ -386,6 +412,87 @@ async function runWwrPipeline(opts: {
       });
       console.error(`[cron/check] wwr feed "${feed.name}" failed:`, error);
     }
+  }
+}
+
+// Remotive API pipeline — single consolidated request, rate-limited to 4/day.
+// The pipeline checks Settings.remotiveLastFetchedAt and skips if the last fetch
+// was less than 6 hours ago.
+async function runRemotivePipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  const now = new Date();
+  const lastFetched = opts.settings?.remotiveLastFetchedAt;
+  if (lastFetched && now.getTime() - lastFetched.getTime() < REMOTIVE_MIN_INTERVAL_MS) {
+    return; // rate-limited — skip this run
+  }
+
+  opts.counters.platformsProcessed += 1;
+
+  try {
+    const items = await fetchRemotiveJobs();
+    const keywordThreshold = keywordThresholdFor(opts.settings, "remotive");
+
+    for (const item of items) {
+      const existing = await matchExistingRemotiveJob(item);
+      if (existing) {
+        opts.counters.duplicated += 1;
+        continue;
+      }
+
+      const keywordScore = scoreJob(
+        { title: item.title, description: item.description },
+        opts.rules
+      );
+      const belowThreshold = keywordScore < keywordThreshold;
+
+      const job = await prisma.remotiveJob.create({
+        data: {
+          externalId: item.externalId,
+          title: item.title,
+          titleNormalized: normalizeTitle(item.title),
+          companyName: item.companyName,
+          url: item.url,
+          companyLogo: item.companyLogo,
+          category: item.category,
+          jobType: item.jobType,
+          salary: item.salary,
+          candidateRequiredLocation: item.candidateRequiredLocation,
+          description: item.description,
+          descriptionHtml: item.descriptionHtml,
+          publishedAt: item.publishedAt,
+          keywordScore,
+          status: belowThreshold ? "IGNORED" : "NEW",
+          ignoreReason: belowThreshold ? "low_score" : null,
+        },
+      });
+      opts.counters.created += 1;
+
+      if (belowThreshold) {
+        opts.counters.ignored += 1;
+        continue;
+      }
+
+      await processNewJob({ jobId: job.id, platform: "remotive", budget: opts.budget, counters: opts.counters });
+    }
+
+    // Update the rate-limit timestamp on success.
+    await prisma.settings.upsert({
+      where: { id: 1 },
+      update: { remotiveLastFetchedAt: now },
+      create: { id: 1, remotiveLastFetchedAt: now },
+    });
+  } catch (error) {
+    opts.errors.push({
+      platform: "remotive",
+      source: "remotive-api",
+      error: error instanceof Error ? error.message : String(error),
+    });
+    console.error("[cron/check] remotive pipeline failed:", error);
   }
 }
 

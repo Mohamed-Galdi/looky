@@ -16,6 +16,8 @@ export default async function ThresholdsSettingsPage() {
     baaeedTelegramThreshold: settings?.baaeedTelegramThreshold ?? 70,
     wwrKeywordThreshold: settings?.wwrKeywordThreshold ?? 30,
     wwrTelegramThreshold: settings?.wwrTelegramThreshold ?? 70,
+    remotiveKeywordThreshold: settings?.remotiveKeywordThreshold ?? 30,
+    remotiveTelegramThreshold: settings?.remotiveTelegramThreshold ?? 70,
   };
 
   return <ThresholdsForm initial={initial} />;

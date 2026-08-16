@@ -17,6 +17,9 @@ export function JobsPlatformTabs({ current }: { current: PlatformSlug }) {
         <TabsTrigger value="wwr" asChild>
           <Link href="/jobs?platform=wwr">We Work Remotely</Link>
         </TabsTrigger>
+        <TabsTrigger value="remotive" asChild>
+          <Link href="/jobs?platform=remotive">Remotive</Link>
+        </TabsTrigger>
       </TabsList>
     </Tabs>
   );

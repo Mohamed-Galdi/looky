@@ -13,6 +13,8 @@ export interface ThresholdsData {
   baaeedTelegramThreshold: number;
   wwrKeywordThreshold: number;
   wwrTelegramThreshold: number;
+  remotiveKeywordThreshold: number;
+  remotiveTelegramThreshold: number;
 }
 
 interface ThresholdsFormProps {
@@ -173,6 +175,45 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
               max="100"
               value={form.wwrTelegramThreshold}
               onChange={(e) => update("wwrTelegramThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum AI score before a Telegram message is sent.
+            </p>
+          </div>
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
+          <div>
+            <h2 className="text-lg font-semibold">Remotive</h2>
+            <p className="text-sm text-muted-foreground">
+              Gates for Remotive listings — API source, pure keyword score.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-remotive-keyword">Keyword threshold</Label>
+            <Input
+              id="threshold-remotive-keyword"
+              type="number"
+              min="0"
+              max="1000"
+              value={form.remotiveKeywordThreshold}
+              onChange={(e) => update("remotiveKeywordThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum keyword score before a job reaches the AI scan.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-remotive-notify">Notification threshold</Label>
+            <Input
+              id="threshold-remotive-notify"
+              type="number"
+              min="0"
+              max="100"
+              value={form.remotiveTelegramThreshold}
+              onChange={(e) => update("remotiveTelegramThreshold", Number(e.target.value) || 0)}
               className="max-w-32 tabular-nums"
             />
             <p className="text-xs text-muted-foreground">

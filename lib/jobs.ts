@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Prisma, UpworkJob, BaaeedJob, WwrJob } from "@prisma/client";
+import type { JobStatus, Prisma, UpworkJob, BaaeedJob, WwrJob, RemotiveJob } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
 
 // Shared JSON shape used by the jobs list API, the SSR jobs page and the
@@ -11,7 +11,7 @@ import type { PlatformSlug } from "@/lib/platforms/types";
 // shared shape; these helpers pick the right model so the AI pipeline, notify,
 // stats, archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob | WwrJob;
+export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob;
 
 export function jobUrl(job: AnyJob): string {
   return "upworkUrl" in job ? job.upworkUrl : job.url;
@@ -35,6 +35,9 @@ export async function findJob(
   if (platform === "wwr") {
     return prisma.wwrJob.findUnique({ where: { id } });
   }
+  if (platform === "remotive") {
+    return prisma.remotiveJob.findUnique({ where: { id } });
+  }
   return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
@@ -49,6 +52,9 @@ export async function updateJob(
   if (platform === "wwr") {
     return prisma.wwrJob.update({ where: { id }, data });
   }
+  if (platform === "remotive") {
+    return prisma.remotiveJob.update({ where: { id }, data });
+  }
   return prisma.baaeedJob.update({ where: { id }, data });
 }
 
@@ -61,6 +67,9 @@ export async function countJobs(
   }
   if (platform === "wwr") {
     return prisma.wwrJob.count({ where: where as Prisma.WwrJobWhereInput });
+  }
+  if (platform === "remotive") {
+    return prisma.remotiveJob.count({ where: where as Prisma.RemotiveJobWhereInput });
   }
   return prisma.baaeedJob.count({ where });
 }
@@ -126,6 +135,20 @@ export async function listJobs(params: ListJobsParams) {
     return { jobs, total };
   }
 
+  if (platform === "remotive") {
+    const remotiveWhere = where as Prisma.RemotiveJobWhereInput;
+    const [total, jobs] = await Promise.all([
+      prisma.remotiveJob.count({ where: remotiveWhere }),
+      prisma.remotiveJob.findMany({
+        where: remotiveWhere,
+        orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+    return { jobs, total };
+  }
+
   const [total, jobs] = await Promise.all([
     prisma.baaeedJob.count({ where }),
     prisma.baaeedJob.findMany({
@@ -181,5 +204,6 @@ function formatJobMeta(job: AnyJob): string | null {
     }
     return parts.length > 0 ? parts.join(" · ") : null;
   }
+  if ("companyName" in job) return job.companyName ?? null;
   return job.company ?? null;
 }

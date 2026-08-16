@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
+import type { UpworkJob, WwrJob, RemotiveJob } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
@@ -44,6 +45,8 @@ export default async function JobDetailPage({
       await prisma.upworkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else if (platform === "wwr") {
       await prisma.wwrJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    } else if (platform === "remotive") {
+      await prisma.remotiveJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else {
       await prisma.baaeedJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     }
@@ -78,6 +81,9 @@ export default async function JobDetailPage({
           {"company" in job && job.company && (
             <span className="text-sm font-medium text-muted-foreground">{job.company}</span>
           )}
+          {"companyName" in job && job.companyName && (
+            <span className="text-sm font-medium text-muted-foreground">{job.companyName}</span>
+          )}
         </div>
         <h1 dir="auto" className="text-2xl font-semibold tracking-tight break-words">{job.title}</h1>
         <p className="text-sm text-muted-foreground">
@@ -91,68 +97,86 @@ export default async function JobDetailPage({
         </div>
       </div>
 
-      {platform === "upwork" && "jobType" in job && (
-        <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Detail label="Job type" value={job.jobType ?? "—"} />
-          <Detail
-            label="Budget"
-            value={
-              typeof job.budget === "number"
-                ? `$${job.budget}${typeof job.budgetMax === "number" && job.budgetMax > job.budget ? `–$${job.budgetMax}` : ""}`
-                : "—"
-            }
-          />
-          <Detail label="Experience" value={job.experienceLevel ?? "—"} />
-          <Detail label="Duration" value={job.duration ?? "—"} />
-          <Detail label="Connects" value={job.connects !== null ? String(job.connects) : "—"} />
-          <Detail label="Hours/week" value={job.hoursPerWeek ?? "—"} />
-          <Detail label="Client location" value={job.clientLocation ?? "—"} />
-          <Detail
-            label="Client"
-            value={[
-              job.clientRating !== null ? `★ ${job.clientRating}` : null,
-              job.clientPaymentVerified === true ? "payment verified" : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || "—"}
-          />
-          {Array.isArray(job.skills) && job.skills.length > 0 && (
-            <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
-              <p className="text-xs font-medium text-muted-foreground">Skills</p>
-              <div className="flex flex-wrap gap-1.5">
-                {job.skills.map((skill, index) => (
-                  <Badge key={index} variant="secondary">
-                    {String(skill)}
-                  </Badge>
-                ))}
+      {platform === "upwork" && (() => {
+        const u = job as UpworkJob;
+        return (
+          <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Detail label="Job type" value={u.jobType ?? "—"} />
+            <Detail
+              label="Budget"
+              value={
+                typeof u.budget === "number"
+                  ? `$${u.budget}${typeof u.budgetMax === "number" && u.budgetMax > u.budget ? `–$${u.budgetMax}` : ""}`
+                  : "—"
+              }
+            />
+            <Detail label="Experience" value={u.experienceLevel ?? "—"} />
+            <Detail label="Duration" value={u.duration ?? "—"} />
+            <Detail label="Connects" value={u.connects !== null ? String(u.connects) : "—"} />
+            <Detail label="Hours/week" value={u.hoursPerWeek ?? "—"} />
+            <Detail label="Client location" value={u.clientLocation ?? "—"} />
+            <Detail
+              label="Client"
+              value={[
+                u.clientRating !== null ? `★ ${u.clientRating}` : null,
+                u.clientPaymentVerified === true ? "payment verified" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "—"}
+            />
+            {Array.isArray(u.skills) && u.skills.length > 0 && (
+              <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+                <p className="text-xs font-medium text-muted-foreground">Skills</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {u.skills.map((skill: unknown, index: number) => (
+                    <Badge key={index} variant="secondary">
+                      {String(skill)}
+                    </Badge>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </section>
-      )}
+            )}
+          </section>
+        );
+      })()}
 
-      {platform === "wwr" && "type" in job && (
-        <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Detail label="Category" value={job.category ?? "—"} />
-          <Detail label="Type" value={job.type ?? "—"} />
-          <Detail label="Region" value={job.region ?? "—"} />
-          <Detail label="Country" value={job.country || "—"} />
-          <Detail label="State" value={job.state || "—"} />
-          <Detail label="Expires" value={job.expiresAt ? formatDate(job.expiresAt) : "—"} />
-          {Array.isArray(job.skills) && job.skills.length > 0 && (
-            <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
-              <p className="text-xs font-medium text-muted-foreground">Skills</p>
-              <div className="flex flex-wrap gap-1.5">
-                {job.skills.map((skill, index) => (
-                  <Badge key={index} variant="secondary">
-                    {String(skill)}
-                  </Badge>
-                ))}
+      {platform === "wwr" && (() => {
+        const w = job as WwrJob;
+        return (
+          <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Detail label="Category" value={w.category ?? "—"} />
+            <Detail label="Type" value={w.type ?? "—"} />
+            <Detail label="Region" value={w.region ?? "—"} />
+            <Detail label="Country" value={w.country || "—"} />
+            <Detail label="State" value={w.state || "—"} />
+            <Detail label="Expires" value={w.expiresAt ? formatDate(w.expiresAt) : "—"} />
+            {Array.isArray(w.skills) && w.skills.length > 0 && (
+              <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+                <p className="text-xs font-medium text-muted-foreground">Skills</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {w.skills.map((skill: unknown, index: number) => (
+                    <Badge key={index} variant="secondary">
+                      {String(skill)}
+                    </Badge>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
-        </section>
-      )}
+            )}
+          </section>
+        );
+      })()}
+
+      {platform === "remotive" && (() => {
+        const r = job as RemotiveJob;
+        return (
+          <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Detail label="Category" value={r.category ?? "—"} />
+            <Detail label="Job type" value={r.jobType ?? "—"} />
+            <Detail label="Salary" value={r.salary ?? "—"} />
+            <Detail label="Location" value={r.candidateRequiredLocation ?? "—"} />
+          </section>
+        );
+      })()}
 
       {isProcessing && (
         <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -262,6 +286,7 @@ function Detail({ label, value }: { label: string; value: string }) {
 function platformLabel(platform: PlatformSlug): string {
   if (platform === "upwork") return "Upwork";
   if (platform === "wwr") return "We Work Remotely";
+  if (platform === "remotive") return "Remotive";
   return "Baaeed";
 }
 

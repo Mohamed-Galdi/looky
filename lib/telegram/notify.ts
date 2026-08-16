@@ -31,7 +31,9 @@ export async function maybeNotifyJob(
       ? await prisma.upworkJob.findUnique({ where: { id: jobId } })
       : platform === "wwr"
         ? await prisma.wwrJob.findUnique({ where: { id: jobId } })
-        : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+        : platform === "remotive"
+          ? await prisma.remotiveJob.findUnique({ where: { id: jobId } })
+          : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
   if (!found || found.aiScore === null || found.notified) {
     return { sent: false, skipped: true, error: null };
@@ -60,10 +62,15 @@ export async function maybeNotifyJob(
             where: { id: jobId, notified: false },
             data: { notified: true },
           })
-        : await prisma.baaeedJob.updateMany({
-            where: { id: jobId, notified: false },
-            data: { notified: true },
-          });
+        : platform === "remotive"
+          ? await prisma.remotiveJob.updateMany({
+              where: { id: jobId, notified: false },
+              data: { notified: true },
+            })
+          : await prisma.baaeedJob.updateMany({
+              where: { id: jobId, notified: false },
+              data: { notified: true },
+            });
   if (claim.count === 0) {
     return { sent: false, skipped: true, error: null };
   }
@@ -76,6 +83,7 @@ export async function maybeNotifyJob(
   const detectedAt = isUpwork
     ? (found.receivedAt ?? found.firstSeenAt)
     : found.firstSeenAt;
+  const company = "companyName" in found ? found.companyName : isUpwork ? null : found.company;
 
   try {
     await sendTelegramMessage(
@@ -83,7 +91,7 @@ export async function maybeNotifyJob(
         {
           id: found.id,
           title: found.title,
-          company: isUpwork ? null : found.company,
+          company,
           url: isUpwork ? found.upworkUrl : found.url,
           aiScore: found.aiScore,
           summary: found.summary,
@@ -106,6 +114,11 @@ export async function maybeNotifyJob(
       });
     } else if (platform === "wwr") {
       await prisma.wwrJob.updateMany({
+        where: { id: jobId, notified: true },
+        data: { notified: false },
+      });
+    } else if (platform === "remotive") {
+      await prisma.remotiveJob.updateMany({
         where: { id: jobId, notified: true },
         data: { notified: false },
       });
