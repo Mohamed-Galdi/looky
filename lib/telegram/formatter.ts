@@ -22,6 +22,18 @@ function truncate(text: string, max: number): string {
   return `${collapsed.slice(0, max - 1).trimEnd()}…`;
 }
 
+// Readable timestamp in the app's configured timezone.
+function formatTimestamp(date: Date | null, timezone: string): string {
+  if (!date) return "n/a";
+  return new Intl.DateTimeFormat("en", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: timezone,
+  }).format(date);
+}
+
 export interface NotifiableJob {
   id: string;
   title: string;
@@ -29,20 +41,30 @@ export interface NotifiableJob {
   url: string;
   aiScore: number | null;
   summary: string | null;
+  postedAt: Date | null; // when the job was published on the platform
+  detectedAt: Date | null; // when Looky first saw it
 }
 
 // The high-scoring job alert (spec §10). `appUrl` is the base origin used for
 // the "Open in Looky" deep link, e.g. "https://looky-jobs.vercel.app". The deep
 // link carries the platform segment so it resolves to the right detail route.
+// `timezone` (e.g. "Africa/Casablanca") is used for the posted/detected stamps.
 export function formatJobNotification(
   job: NotifiableJob,
   appUrl: string,
-  platform: string
+  platform: string,
+  timezone = "UTC"
 ): string {
   const score = job.aiScore ?? 0;
   const title = job.company ? `${job.title} — ${job.company}` : job.title;
-  const summary = truncate(job.summary ?? "", 200);
-  const header = `🎯 *${escapeMarkdownV2("New high-scoring job")}* ${escapeMarkdownV2(`(${score}%)`)}`;
+  const summary = truncate(job.summary ?? "", 250);
+  const header = `🎯 *New ${platform.toUpperCase()} job* ${escapeMarkdownV2(`(${score}%)`)}`;
+  const timeline = `${escapeMarkdownV2("posted")}: ${escapeMarkdownV2(
+    formatTimestamp(job.postedAt, timezone)
+  )}    ${escapeMarkdownV2("detected")}: ${escapeMarkdownV2(
+    formatTimestamp(job.detectedAt, timezone)
+  )}`;
+  const separator = `    ${escapeMarkdownV2("|")}    `;
 
   return [
     header,
@@ -51,8 +73,9 @@ export function formatJobNotification(
     "",
     escapeMarkdownV2(summary),
     "",
-    `[Open in Looky](${escapeMarkdownV2Url(`${appUrl}/jobs/${platform}/${job.id}`)})`,
-    `[Original listing](${escapeMarkdownV2Url(job.url)})`,
+    timeline,
+    "",
+    `[Open in Looky](${escapeMarkdownV2Url(`${appUrl}/jobs/${platform}/${job.id}`)})${separator}[Original listing](${escapeMarkdownV2Url(job.url)})`,
   ].join("\n");
 }
 

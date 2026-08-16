@@ -64,19 +64,28 @@ export async function maybeNotifyJob(
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "http://localhost:3000";
 
+  const isUpwork = "upworkUrl" in found;
+  const postedAt = isUpwork ? found.postedAt : found.publishedAt;
+  const detectedAt = isUpwork
+    ? (found.receivedAt ?? found.firstSeenAt)
+    : found.firstSeenAt;
+
   try {
     await sendTelegramMessage(
       formatJobNotification(
         {
           id: found.id,
           title: found.title,
-          company: "company" in found ? found.company : null,
-          url: "upworkUrl" in found ? found.upworkUrl : found.url,
+          company: isUpwork ? null : found.company,
+          url: isUpwork ? found.upworkUrl : found.url,
           aiScore: found.aiScore,
           summary: found.summary,
+          postedAt,
+          detectedAt,
         },
         appUrl,
-        platform
+        platform,
+        settings?.timezone ?? "UTC"
       ),
       config
     );
