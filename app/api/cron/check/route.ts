@@ -24,6 +24,7 @@ export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 interface RunCounters {
+  feedsProcessed: number;
   created: number;
   duplicated: number;
   ignored: number;
@@ -55,6 +56,7 @@ class AiBudget {
 
 function emptyCounters(): RunCounters {
   return {
+    feedsProcessed: 0,
     created: 0,
     duplicated: 0,
     ignored: 0,
@@ -109,7 +111,7 @@ export async function POST(request: NextRequest) {
 
   return NextResponse.json({
     ok: errors.length === 0,
-    feedsProcessed: 0,
+    feedsProcessed: counters.feedsProcessed,
     jobsCreated: counters.created,
     jobsDuplicated: counters.duplicated,
     jobsIgnored: counters.ignored,
@@ -249,6 +251,7 @@ async function runBaaeedPipeline(opts: {
         where: { id: feed.id },
         data: { lastCheckedAt: now },
       });
+      opts.counters.feedsProcessed += 1;
     } catch (error) {
       // Isolate errors per feed — a broken feed must not stop the others.
       opts.errors.push({
