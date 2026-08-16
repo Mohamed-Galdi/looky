@@ -9,10 +9,11 @@ export function escapeMarkdownV2(text: string): string {
   return text.replace(MARKDOWNV2_RESERVED, "\\$&");
 }
 
-// Inside a MarkdownV2 link URL only `)` and `\` need escaping (the URL is
-// already wrapped in parens). Escaping the rest would corrupt the URL.
+// Inside a MarkdownV2 link URL the reserved characters must be escaped too —
+// Telegram unescapes them when opening the link, so escaping never corrupts the
+// URL. (A raw hyphen or tilde in a URL fails parsing just like it does in text.)
 export function escapeMarkdownV2Url(url: string): string {
-  return url.replace(/[)\\"]/g, "\\$&").replace(/`/g, "\\`");
+  return url.replace(MARKDOWNV2_RESERVED, "\\$&");
 }
 
 function truncate(text: string, max: number): string {
@@ -41,11 +42,10 @@ export function formatJobNotification(
   const score = job.aiScore ?? 0;
   const title = job.company ? `${job.title} — ${job.company}` : job.title;
   const summary = truncate(job.summary ?? "", 200);
+  const header = `🎯 *${escapeMarkdownV2("New high-scoring job")}* ${escapeMarkdownV2(`(${score}%)`)}`;
 
   return [
-    // Bold/percent are real MarkdownV2 markup; the literal parens and hyphen
-    // must still be escaped (MarkdownV2 reserves them even in plain text).
-    `🎯 *New high\-scoring job* \\(${score}%\\)`,
+    header,
     "",
     `*${escapeMarkdownV2(title)}*`,
     "",

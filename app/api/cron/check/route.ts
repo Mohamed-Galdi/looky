@@ -25,6 +25,7 @@ export const dynamic = "force-dynamic";
 
 interface RunCounters {
   feedsProcessed: number;
+  platformsProcessed: number;
   created: number;
   duplicated: number;
   ignored: number;
@@ -57,6 +58,7 @@ class AiBudget {
 function emptyCounters(): RunCounters {
   return {
     feedsProcessed: 0,
+    platformsProcessed: 0,
     created: 0,
     duplicated: 0,
     ignored: 0,
@@ -112,6 +114,7 @@ export async function POST(request: NextRequest) {
   return NextResponse.json({
     ok: errors.length === 0,
     feedsProcessed: counters.feedsProcessed,
+    platformsProcessed: counters.platformsProcessed,
     jobsCreated: counters.created,
     jobsDuplicated: counters.duplicated,
     jobsIgnored: counters.ignored,
@@ -206,6 +209,9 @@ async function runBaaeedPipeline(opts: {
   const keywordThreshold = keywordThresholdFor(opts.settings, "baaeed");
   const now = new Date();
 
+  // "Processed" means the platform had work this run and the pipeline ran.
+  if (feeds.length > 0) opts.counters.platformsProcessed += 1;
+
   for (const feed of feeds) {
     try {
       const { items } = await loadFeed(feed.rssUrl);
@@ -283,6 +289,8 @@ async function runUpworkPipeline(opts: {
     });
     return;
   }
+
+  opts.counters.platformsProcessed += 1;
 
   try {
     const filters = parseUpworkFilters(opts.settings?.upworkFilters);
