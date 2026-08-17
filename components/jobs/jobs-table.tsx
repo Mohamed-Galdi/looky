@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { JobStatus } from "@prisma/client";
 import {
   Bell,
@@ -47,6 +48,7 @@ interface JobsTableProps {
   platform: PlatformSlug;
   initialJobs: JobsTableJob[];
   initialTotal: number;
+  initialDateFilter: DateFilter;
   pageSize: number;
   timezone: string;
 }
@@ -69,17 +71,23 @@ interface JobsTableFilters {
   dateFilter: DateFilter;
 }
 
-export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timezone }: JobsTableProps) {
+export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilter, pageSize, timezone }: JobsTableProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [jobs, setJobs] = useState(initialJobs);
   const [total, setTotal] = useState(initialTotal);
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState<string>("");
   const [search, setSearch] = useState("");
-  const [dateFilter, setDateFilter] = useState<DateFilter>("today");
+  const [dateFilter, setDateFilter] = useState<DateFilter>(initialDateFilter);
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setDateFilter(initialDateFilter);
+  }, [initialDateFilter]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -141,6 +149,21 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
     [page, status, search, dateFilter, refresh]
   );
 
+  const setDateFilterAndUrl = useCallback(
+    (f: DateFilter) => {
+      applyFilters({ page: 1, dateFilter: f });
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("platform", platform);
+      if (f === "all") {
+        params.set("dateFilter", "all");
+      } else {
+        params.delete("dateFilter");
+      }
+      router.replace(`/jobs?${params.toString()}`, { scroll: false });
+    },
+    [applyFilters, platform, router, searchParams]
+  );
+
   const onSearchChange = (value: string) => {
     setSearch(value);
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -194,7 +217,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
             <button
               key={f}
               type="button"
-              onClick={() => applyFilters({ page: 1, dateFilter: f })}
+              onClick={() => setDateFilterAndUrl(f)}
               aria-pressed={dateFilter === f}
               className={cn(
                 "rounded-md px-2.5 py-1 text-sm transition-colors",
@@ -224,7 +247,13 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => applyFilters({ page: 1, status: "", search: "", dateFilter: "today" })}
+            onClick={() => {
+              applyFilters({ page: 1, status: "", search: "", dateFilter: "today" });
+              const params = new URLSearchParams(searchParams.toString());
+              params.set("platform", platform);
+              params.delete("dateFilter");
+              router.replace(`/jobs?${params.toString()}`, { scroll: false });
+            }}
           >
             <X />
             Clear
@@ -268,7 +297,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, pageSize, timez
                     className={cn("cursor-pointer", unread && "bg-accent/40")}
                     onClick={() => window.open(`/jobs/${platform}/${job.id}`, "_blank", "noopener,noreferrer")}
                   >
-                    <TableCell className="max-w-96 truncate whitespace-nowrap" dir="auto">
+                    <TableCell className="whitespace-nowrap" dir="auto">
                       <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>
                         <span className={cn(unread && "font-semibold")}>{truncate(job.title, MAX_TITLE_CHARS)}</span>
                       </span>

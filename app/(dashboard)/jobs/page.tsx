@@ -15,10 +15,12 @@ const PAGE_SIZE = 25;
 export default async function JobsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ platform?: string }>;
+  searchParams: Promise<{ platform?: string; dateFilter?: string }>;
 }) {
-  const raw = (await searchParams).platform?.toLowerCase() ?? "upwork";
+  const params = await searchParams;
+  const raw = params.platform?.toLowerCase() ?? "upwork";
   const platform: PlatformSlug = isPlatformSlug(raw) ? raw : "upwork";
+  const dateFilter = params.dateFilter === "all" ? "all" : "today";
 
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
   const timezone = settings?.timezone ?? "UTC";
@@ -27,7 +29,7 @@ export default async function JobsPage({
     platform,
     page: 1,
     pageSize: PAGE_SIZE,
-    publishedAfter: startOfTodayUtc(timezone),
+    publishedAfter: dateFilter === "today" ? startOfTodayUtc(timezone) : undefined,
   });
 
   return (
@@ -42,10 +44,10 @@ export default async function JobsPage({
       <JobsPlatformTabs current={platform} />
 
       <JobsTable
-        key={platform}
         platform={platform}
         initialJobs={jobs.map((job) => serializeJob(platform, job))}
         initialTotal={total}
+        initialDateFilter={dateFilter}
         pageSize={PAGE_SIZE}
         timezone={timezone}
       />
