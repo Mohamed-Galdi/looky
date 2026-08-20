@@ -275,6 +275,17 @@ async function runBaaeedPipeline(opts: {
           continue;
         }
 
+        // Cross-platform dedup: skip if this URL already exists in another
+        // platform's table (e.g. a WWR listing appearing in Baaeed's feed).
+        const crossDuplicate = await prisma.wwrJob.findUnique({
+          where: { url: item.url },
+          select: { id: true },
+        });
+        if (crossDuplicate) {
+          opts.counters.duplicated += 1;
+          continue;
+        }
+
         const keywordScore = scoreJob(
           { title: item.title, description: item.description },
           opts.rules
@@ -356,6 +367,17 @@ async function runWwrPipeline(opts: {
       for (const item of items) {
         const existing = await matchExistingWwrJob(item);
         if (existing) {
+          opts.counters.duplicated += 1;
+          continue;
+        }
+
+        // Cross-platform dedup: skip if this URL already exists in another
+        // platform's table (e.g. a Baaeed listing appearing in WWR's feed).
+        const crossDuplicate = await prisma.baaeedJob.findUnique({
+          where: { url: item.url },
+          select: { id: true },
+        });
+        if (crossDuplicate) {
           opts.counters.duplicated += 1;
           continue;
         }

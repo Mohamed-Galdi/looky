@@ -96,7 +96,7 @@ model WwrJob {
   title           String
   titleNormalized String
   company         String? // parsed from the "Company: Role" title format
-  url             String
+  url             String    @unique
   description     String    @db.Text
   descriptionHtml String?   @db.Text // original HTML listing content
   region          String?
@@ -174,7 +174,7 @@ model BaaeedJob {
   title           String
   titleNormalized String
   company         String?
-  url             String
+  url             String    @unique
   description     String    @db.Text
   publishedAt     DateTime
   firstSeenAt     DateTime  @default(now())
