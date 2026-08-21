@@ -6,9 +6,10 @@
 
 const DEFAULT_KEYWORDS = "web development";
 // Keep small enough to stay under the 100 results/day Vibeworker quota at the
-// hourly cron (24 checks x 3 = 72/day), but large enough to survive the top
-// result occasionally being an off-platform URL (which gets filtered out).
+// hourly cron (24 checks x 3 = 72/day), but large enough to survive stale or
+// off-platform results being filtered out.
 const DEFAULT_LIMIT = 3;
+const DEFAULT_MAX_AGE_HOURS = 24;
 const DEFAULT_ENDPOINT =
   "https://api.apify.com/v2/actors/vibeworker~upwork-jobs-api/run-sync-get-dataset-items";
 
@@ -185,6 +186,17 @@ export interface FetchUpworkJobsOptions {
   endpoint?: string;
   keywords?: string;
   limit?: number;
+  maxAgeHours?: number;
+}
+
+function isFreshUpworkJob(job: NormalizedUpworkJob, now: Date, maxAgeHours: number): boolean {
+  // postedAt is authoritative; receivedAt (actor scrape time) is the fallback so
+  // records missing a publish date aren't discarded wholesale.
+  const reference = job.postedAt ?? job.receivedAt;
+  if (!reference) return false;
+
+  const ageMs = now.getTime() - reference.getTime();
+  return ageMs >= 0 && ageMs <= maxAgeHours * 60 * 60 * 1000;
 }
 
 // Runs the Apify actor synchronously and returns the normalized, URL-validated
@@ -239,7 +251,12 @@ export async function fetchUpworkJobs(
       const job = normalizeUpworkRecord(record as UpworkApiRecord);
       if (job) jobs.push(job);
     }
-    return jobs;
+
+    const maxAgeHours = options.maxAgeHours ?? DEFAULT_MAX_AGE_HOURS;
+    const now = new Date();
+    return jobs
+      .filter((job) => isFreshUpworkJob(job, now, maxAgeHours))
+      .sort((left, right) => right.postedAt!.getTime() - left.postedAt!.getTime());
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error("Upwork API request timed out");

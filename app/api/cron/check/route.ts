@@ -18,6 +18,7 @@ import {
   type PlatformSlug,
 } from "@/lib/platforms/types";
 import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
+import { freshestAllowedAtFor, maxAgeHoursFor } from "@/lib/platforms/freshness";
 import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
@@ -31,6 +32,7 @@ interface RunCounters {
   platformsProcessed: number;
   created: number;
   duplicated: number;
+  staleSkipped: number;
   ignored: number;
   aiProcessed: number;
   aiFailed: number;
@@ -64,6 +66,7 @@ function emptyCounters(): RunCounters {
     platformsProcessed: 0,
     created: 0,
     duplicated: 0,
+    staleSkipped: 0,
     ignored: 0,
     aiProcessed: 0,
     aiFailed: 0,
@@ -137,6 +140,7 @@ export async function POST(request: NextRequest) {
     platformsProcessed: counters.platformsProcessed,
     jobsCreated: counters.created,
     jobsDuplicated: counters.duplicated,
+    jobsStaleSkipped: counters.staleSkipped,
     jobsIgnored: counters.ignored,
     jobsAiProcessed: counters.aiProcessed,
     jobsAiFailed: counters.aiFailed,
@@ -260,6 +264,9 @@ async function runBaaeedPipeline(opts: {
 
   const keywordThreshold = keywordThresholdFor(opts.settings, "baaeed");
   const now = new Date();
+  // Items published before this cutoff are never stored — they'd be hidden by
+  // the listing ceiling anyway and would waste AI budget.
+  const minPublishedAt = freshestAllowedAtFor("baaeed");
 
   // "Processed" means the platform had work this run and the pipeline ran.
   if (feeds.length > 0) opts.counters.platformsProcessed += 1;
@@ -269,6 +276,11 @@ async function runBaaeedPipeline(opts: {
       const { items } = await loadFeed(feed.rssUrl);
 
       for (const item of items) {
+        if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
+          opts.counters.staleSkipped += 1;
+          continue;
+        }
+
         const existing = await matchExistingBaaeedJob(item);
         if (existing) {
           opts.counters.duplicated += 1;
@@ -356,6 +368,9 @@ async function runWwrPipeline(opts: {
 
   const keywordThreshold = keywordThresholdFor(opts.settings, "wwr");
   const now = new Date();
+  // Items published before this cutoff are never stored — they'd be hidden by
+  // the listing ceiling anyway and would waste AI budget.
+  const minPublishedAt = freshestAllowedAtFor("wwr");
 
   // "Processed" means the platform had work this run and the pipeline ran.
   if (feeds.length > 0) opts.counters.platformsProcessed += 1;
@@ -365,6 +380,11 @@ async function runWwrPipeline(opts: {
       const { items } = await loadFeed(feed.rssUrl);
 
       for (const item of items) {
+        if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
+          opts.counters.staleSkipped += 1;
+          continue;
+        }
+
         const existing = await matchExistingWwrJob(item);
         if (existing) {
           opts.counters.duplicated += 1;
@@ -458,8 +478,16 @@ async function runRemotivePipeline(opts: {
   try {
     const items = await fetchRemotiveJobs();
     const keywordThreshold = keywordThresholdFor(opts.settings, "remotive");
+    // The API returns ~100 recent jobs including months-old ones; anything past
+    // the ceiling is skipped so it never reaches the DB or AI budget.
+    const minPublishedAt = freshestAllowedAtFor("remotive");
 
     for (const item of items) {
+      if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
+        opts.counters.staleSkipped += 1;
+        continue;
+      }
+
       const existing = await matchExistingRemotiveJob(item);
       if (existing) {
         opts.counters.duplicated += 1;
@@ -544,11 +572,21 @@ async function runUpworkPipeline(opts: {
     const filters = parseUpworkFilters(opts.settings?.upworkFilters);
     const keywordThreshold = keywordThresholdFor(opts.settings, "upwork");
 
-    const jobs = await fetchUpworkJobs({ apiKey, token, endpoint, keywords: filters.keywords });
+    const jobs = await fetchUpworkJobs({
+      apiKey,
+      token,
+      endpoint,
+      keywords: filters.keywords,
+      maxAgeHours: maxAgeHoursFor("upwork"),
+    });
 
     for (const item of jobs) {
       const existing = await matchExistingUpworkJob(item.externalId);
       if (existing) {
+        await prisma.upworkJob.update({
+          where: { id: existing.id },
+          data: { lastSeenAt: new Date() },
+        });
         opts.counters.duplicated += 1;
         continue;
       }

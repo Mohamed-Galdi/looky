@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import type { JobStatus, Prisma, UpworkJob, BaaeedJob, WwrJob, RemotiveJob } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
+import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 
 // Shared JSON shape used by the jobs list API, the SSR jobs page and the
 // client-side jobs table. Because Upwork, Baaeed and WWR store slightly
@@ -97,13 +98,24 @@ export async function listJobs(params: ListJobsParams) {
 
   if (platform === "upwork") {
     const upworkWhere = where as Prisma.UpworkJobWhereInput;
+    const freshestAllowedAt = freshestAllowedAtFor("upwork");
+    upworkWhere.AND = [
+      {
+        OR: [
+          { postedAt: { gte: freshestAllowedAt } },
+          { postedAt: null, firstSeenAt: { gte: freshestAllowedAt } },
+        ],
+      },
+    ];
     // Upwork's published date is `postedAt`, falling back to `firstSeenAt`
     // when missing — mirrors jobPublishedAt.
     if (publishedAfter) {
-      upworkWhere.OR = [
-        { postedAt: { gte: publishedAfter } },
-        { postedAt: null, firstSeenAt: { gte: publishedAfter } },
-      ];
+      upworkWhere.AND.push({
+        OR: [
+          { postedAt: { gte: publishedAfter } },
+          { postedAt: null, firstSeenAt: { gte: publishedAfter } },
+        ],
+      });
     }
     const [total, jobs] = await Promise.all([
       prisma.upworkJob.count({ where: upworkWhere }),
@@ -120,6 +132,10 @@ export async function listJobs(params: ListJobsParams) {
   if (publishedAfter) {
     where.publishedAt = { gte: publishedAfter };
   }
+
+  // Every non-Upwork platform also hides listings older than its freshness
+  // ceiling so stale postings never surface, however recently they were seen.
+  where.AND = [{ publishedAt: { gte: freshestAllowedAtFor(platform) } }];
 
   if (platform === "wwr") {
     const wwrWhere = where as Prisma.WwrJobWhereInput;
