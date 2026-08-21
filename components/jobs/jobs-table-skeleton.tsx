@@ -12,17 +12,16 @@ export function JobsTableSkeleton() {
 
       <div className="rounded-lg border">
         <div className="border-b px-4 py-3">
-          <div className="grid grid-cols-10 gap-4">
-            {Array.from({ length: 10 }).map((_, i) => (
+          <div className="grid grid-cols-9 gap-4">
+            {Array.from({ length: 9 }).map((_, i) => (
               <Skeleton key={i} className="h-3" />
             ))}
           </div>
         </div>
         {Array.from({ length: 8 }).map((_, i) => (
           <div key={i} className="border-b px-4 py-3.5 last:border-b-0">
-            <div className="grid grid-cols-10 items-center gap-4">
+            <div className="grid grid-cols-9 items-center gap-4">
               <Skeleton className="h-4" />
-              <Skeleton className="col-span-3 h-4" />
               <Skeleton className="h-4" />
               <Skeleton className="h-4" />
               <Skeleton className="h-4" />

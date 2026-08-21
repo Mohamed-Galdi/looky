@@ -270,7 +270,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
             <TableHeader>
               <TableRow>
                 <TableHead>Title</TableHead>
-                <TableHead>Details</TableHead>
                 <TableHead>Published</TableHead>
                 <TableHead>Checked</TableHead>
                 <TableHead className="text-right">Keyword</TableHead>
@@ -284,7 +283,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
             <TableBody>
               {jobs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={10} className="h-32 text-center text-muted-foreground">
+                  <TableCell colSpan={9} className="h-32 text-center text-muted-foreground">
                     No jobs match these filters.
                   </TableCell>
                 </TableRow>
@@ -301,9 +300,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
                       <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>
                         <span className={cn(unread && "font-semibold")}>{truncate(job.title, MAX_TITLE_CHARS)}</span>
                       </span>
-                    </TableCell>
-                    <TableCell className="max-w-44 truncate whitespace-nowrap text-muted-foreground">
-                      {job.meta ?? "—"}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {dateFmt.format(new Date(job.publishedAt))}
