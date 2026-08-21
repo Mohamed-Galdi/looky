@@ -3,8 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { listJobs, serializeJob } from "@/lib/jobs";
 import { startOfTodayUtc } from "@/lib/dates";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
-import { JobsPlatformTabs } from "@/components/jobs/jobs-platform-tabs";
-import { JobsTable } from "@/components/jobs/jobs-table";
+import { JobsBrowser } from "@/components/jobs/jobs-browser";
 
 export const dynamic = "force-dynamic";
 
@@ -41,9 +40,7 @@ export default async function JobsPage({
         </p>
       </div>
 
-      <JobsPlatformTabs current={platform} />
-
-      <JobsTable
+      <JobsBrowser
         platform={platform}
         initialJobs={jobs.map((job) => serializeJob(platform, job))}
         initialTotal={total}

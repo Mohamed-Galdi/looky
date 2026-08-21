@@ -1,36 +1,41 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { Loader2 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { PlatformSlug } from "@/lib/platforms/types";
 
-export function JobsPlatformTabs({ current }: { current: PlatformSlug }) {
-  const searchParams = useSearchParams();
-  const dateFilter = searchParams.get("dateFilter");
+const PLATFORMS: Array<{ slug: PlatformSlug; label: string }> = [
+  { slug: "upwork", label: "Upwork" },
+  { slug: "baaeed", label: "Baaeed" },
+  { slug: "wwr", label: "We Work Remotely" },
+  { slug: "remotive", label: "Remotive" },
+];
 
-  function hrefFor(slug: PlatformSlug) {
-    const params = new URLSearchParams();
-    params.set("platform", slug);
-    if (dateFilter === "all") params.set("dateFilter", "all");
-    return `/jobs?${params.toString()}`;
-  }
+interface JobsPlatformTabsProps {
+  current: PlatformSlug;
+  pending: PlatformSlug | null;
+  onSelect: (slug: PlatformSlug) => void;
+}
 
+export function JobsPlatformTabs({ current, pending, onSelect }: JobsPlatformTabsProps) {
   return (
     <Tabs value={current}>
       <TabsList variant="line">
-        <TabsTrigger value="upwork" asChild>
-          <Link href={hrefFor("upwork")}>Upwork</Link>
-        </TabsTrigger>
-        <TabsTrigger value="baaeed" asChild>
-          <Link href={hrefFor("baaeed")}>Baaeed</Link>
-        </TabsTrigger>
-        <TabsTrigger value="wwr" asChild>
-          <Link href={hrefFor("wwr")}>We Work Remotely</Link>
-        </TabsTrigger>
-        <TabsTrigger value="remotive" asChild>
-          <Link href={hrefFor("remotive")}>Remotive</Link>
-        </TabsTrigger>
+        {PLATFORMS.map(({ slug, label }) => (
+          <TabsTrigger key={slug} value={slug} asChild>
+            <Link
+              href={`/jobs?platform=${slug}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onSelect(slug);
+              }}
+            >
+              {pending === slug ? <Loader2 className="size-3.5 animate-spin" /> : null}
+              {label}
+            </Link>
+          </TabsTrigger>
+        ))}
       </TabsList>
     </Tabs>
   );
