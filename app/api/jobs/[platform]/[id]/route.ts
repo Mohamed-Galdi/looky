@@ -50,7 +50,9 @@ export async function PATCH(
           ? await prisma.wwrJob.update({ where: { id }, data })
           : platform === "remotive"
             ? await prisma.remotiveJob.update({ where: { id }, data })
-            : await prisma.baaeedJob.update({ where: { id }, data });
+            : platform === "remoteok"
+              ? await prisma.remoteOkJob.update({ where: { id }, data })
+              : await prisma.baaeedJob.update({ where: { id }, data });
     return NextResponse.json({ job });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {

@@ -1,5 +1,13 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Prisma, UpworkJob, BaaeedJob, WwrJob, RemotiveJob } from "@prisma/client";
+import type {
+  JobStatus,
+  Prisma,
+  UpworkJob,
+  BaaeedJob,
+  WwrJob,
+  RemotiveJob,
+  RemoteOkJob,
+} from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
 import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 
@@ -12,7 +20,7 @@ import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 // shared shape; these helpers pick the right model so the AI pipeline, notify,
 // stats, archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob;
+export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob;
 
 export function jobUrl(job: AnyJob): string {
   return "upworkUrl" in job ? job.upworkUrl : job.url;
@@ -39,6 +47,9 @@ export async function findJob(
   if (platform === "remotive") {
     return prisma.remotiveJob.findUnique({ where: { id } });
   }
+  if (platform === "remoteok") {
+    return prisma.remoteOkJob.findUnique({ where: { id } });
+  }
   return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
@@ -56,6 +67,9 @@ export async function updateJob(
   if (platform === "remotive") {
     return prisma.remotiveJob.update({ where: { id }, data });
   }
+  if (platform === "remoteok") {
+    return prisma.remoteOkJob.update({ where: { id }, data });
+  }
   return prisma.baaeedJob.update({ where: { id }, data });
 }
 
@@ -71,6 +85,9 @@ export async function countJobs(
   }
   if (platform === "remotive") {
     return prisma.remotiveJob.count({ where: where as Prisma.RemotiveJobWhereInput });
+  }
+  if (platform === "remoteok") {
+    return prisma.remoteOkJob.count({ where: where as Prisma.RemoteOkJobWhereInput });
   }
   return prisma.baaeedJob.count({ where });
 }
@@ -157,6 +174,20 @@ export async function listJobs(params: ListJobsParams) {
       prisma.remotiveJob.count({ where: remotiveWhere }),
       prisma.remotiveJob.findMany({
         where: remotiveWhere,
+        orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+    ]);
+    return { jobs, total };
+  }
+
+  if (platform === "remoteok") {
+    const remoteokWhere = where as Prisma.RemoteOkJobWhereInput;
+    const [total, jobs] = await Promise.all([
+      prisma.remoteOkJob.count({ where: remoteokWhere }),
+      prisma.remoteOkJob.findMany({
+        where: remoteokWhere,
         orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,

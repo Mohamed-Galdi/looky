@@ -1,6 +1,6 @@
 # Platform Integration Blueprint
 
-How to add a new job platform to Looky. This is the checklist-driven guide derived from how the four current integrations (Upwork, Baaeed, We Work Remotely, Remotive) were actually built — read [architecture_development_specification.md](architecture_development_specification.md) for the system design and [platform_refactor.md](platform_refactor.md) for why the architecture looks the way it does.
+How to add a new job platform to Looky. This is the checklist-driven guide derived from how the five current integrations (Upwork, Baaeed, We Work Remotely, Remotive, Remote OK) were actually built — read [architecture_development_specification.md](architecture_development_specification.md) for the system design and [platform_refactor.md](platform_refactor.md) for why the architecture looks the way it does.
 
 ---
 
@@ -273,27 +273,27 @@ Run through all of it before calling the integration done:
 
 ## 13. Appendix — Integrated platforms registry
 
-The four platforms as actually implemented. Keep this table current whenever a platform is added or its constraints change.
+The five platforms as actually implemented. Keep this table current whenever a platform is added or its constraints change.
 
-| | **Upwork** | **Baaeed** | **We Work Remotely** | **Remotive** |
-| --- | --- | --- | --- | --- |
-| Slug | `upwork` | `baaeed` | `wwr` | `remotive` |
-| Source type | Third-party API via Apify actor (Pattern C) | RSS feed (Pattern A) | RSS feed (Pattern A) | Public REST API (Pattern B) |
-| Endpoint | `POST api.apify.com/v2/actors/vibeworker~upwork-jobs-api/run-sync-get-dataset-items` | `https://baaeed.com/feeds/jobs` | `https://weworkremotely.com/remote-jobs.rss` | `GET https://remotive.com/api/remote-jobs` |
-| Fetcher | `lib/platforms/upwork-fetcher.ts` | `lib/rss/*` | `lib/rss/*` (custom fields) | `lib/remotive/fetcher.ts` |
-| Constraints | Vibeworker quota ≈100 results/day → `limit=3` per hourly run (72/day); 120s timeout; API observed returning off-platform URLs → every URL validated against `*.upwork.com` | None specific; items often lack guids | None specific; titles embed the company | Official limit ≈4 req/day, 2/min → pipeline enforces a ≥6h gap via `Settings.remotiveLastFetchedAt` (updated only on success) |
-| Credentials (env) | `APIFY_API_TOKEN` + `VIBEWORKER_API_KEY` (+ optional `UPWORK_API_ENDPOINT`) | — | — | — |
-| Stable external ID | Yes (unique) | Sometimes (nullable, non-critical) | Yes (guid == link, unique) | Yes (unique) |
-| Dedup strategy | `externalId` only, bumps `lastSeenAt` | `externalId` → fallback `(titleNormalized, publishedAt)` + company-mismatch escape | Same as Baaeed | Same as Baaeed |
-| Cross-platform URL dedup | No | vs WWR | vs Baaeed | No |
-| Freshness ceiling | 24h (`UPWORK_MAX_AGE_HOURS`) | 7 days (`BAAEED_MAX_AGE_HOURS`) | 7 days (`WWR_MAX_AGE_HOURS`) | 7 days (`REMOTIVE_MAX_AGE_HOURS`) — API returns months-old rows, gate is essential |
-| Date semantics | `postedAt` nullable → falls back to `receivedAt`/`firstSeenAt` | `publishedAt` (always set) | `publishedAt` + `expiresAt` | `publication_date` (always set) |
-| Platform-specific fields | jobType, budget/budgetMax, experienceLevel, duration, connects, hoursPerWeek, skills[], client{Location,PaymentVerified,TotalSpent,HireRate,Rating,AvgRate}, scores, `upworkUrl` (not `url`), receivedAt | Minimal: title, company (dc:creator), url, description | region, country, state, skills[], category, type, expiresAt, descriptionHtml | companyName, companyLogo, category, jobType, salary, candidateRequiredLocation, descriptionHtml |
-| Quirks handled in code | Titles like "Company: Role" — n/a; HTML-stripped descriptions; fresh-only sort | Company parsed nowhere — straight from feed author | Company parsed from title prefix before the first colon (`parseWwrCompany`) | Description arrives as HTML → stripped copy kept alongside |
-| Filters (beyond keyword score) | Yes — `UpworkFilters` (keywords any/all, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly) → `ignoreReason: "filter"` | No | No | No |
-| AI prompt enrichment | Full context block (budget, client signals, Vibeworker scores) | None (title + description only) | Context block (region/country/type/skills/expires) | Context block (category/type/salary/location) |
-| Feed registered in `Feed` table | No (legacy feed disabled — endpoint returns 401) | Yes, seeded | Yes, seeded | No (API needs no registry) |
-| Table | `upwork_jobs` (`UpworkJob`) | `baaeed_jobs` (`BaaeedJob`) | `wwr_jobs` (`WwrJob`) | `remotive_jobs` (`RemotiveJob`) |
-| Thresholds (defaults) | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 |
+| | **Upwork** | **Baaeed** | **We Work Remotely** | **Remotive** | **Remote OK** |
+| --- | --- | --- | --- | --- | --- |
+| Slug | `upwork` | `baaeed` | `wwr` | `remotive` | `remoteok` |
+| Source type | Third-party API via Apify actor (Pattern C) | RSS feed (Pattern A) | RSS feed (Pattern A) | Public REST API (Pattern B) | Public REST API (Pattern B) |
+| Endpoint | `POST api.apify.com/v2/actors/vibeworker~upwork-jobs-api/run-sync-get-dataset-items` | `https://baaeed.com/feeds/jobs` | `https://weworkremotely.com/remote-jobs.rss` | `GET https://remotive.com/api/remote-jobs` | `GET https://remoteok.com/api` |
+| Fetcher | `lib/platforms/upwork-fetcher.ts` | `lib/rss/*` | `lib/rss/*` (custom fields) | `lib/remotive/fetcher.ts` | `lib/remoteok/fetcher.ts` |
+| Constraints | Vibeworker quota ≈100 results/day → `limit=3` per hourly run (72/day); 120s timeout; API observed returning off-platform URLs → every URL validated against `*.upwork.com` | None specific; items often lack guids | None specific; titles embed the company | Official limit ≈4 req/day, 2/min → pipeline enforces a ≥6h gap via `Settings.remotiveLastFetchedAt` (updated only on success) | No auth, no documented rate limit; terms require a descriptive User-Agent + follow-link attribution. Row 0 of the response is a legal-notice object (no id) — dropped in the fetcher; runs every cron check like Upwork |
+| Credentials (env) | `APIFY_API_TOKEN` + `VIBEWORKER_API_KEY` (+ optional `UPWORK_API_ENDPOINT`) | — | — | — | — |
+| Stable external ID | Yes (unique) | Sometimes (nullable, non-critical) | Yes (guid == link, unique) | Yes (unique) | Yes (`id`, unique) |
+| Dedup strategy | `externalId` only, bumps `lastSeenAt` | `externalId` → fallback `(titleNormalized, publishedAt)` + company-mismatch escape | Same as Baaeed | Same as Baaeed | Same as Baaeed/Remotive |
+| Cross-platform URL dedup | No | vs WWR | vs Baaeed | No | No |
+| Freshness ceiling | 24h (`UPWORK_MAX_AGE_HOURS`) | 7 days (`BAAEED_MAX_AGE_HOURS`) | 7 days (`WWR_MAX_AGE_HOURS`) | 7 days (`REMOTIVE_MAX_AGE_HOURS`) — API returns months-old rows, gate is essential | 7 days (`REMOTEOK_MAX_AGE_HOURS`) — API returns the full recent history, gate is essential |
+| Date semantics | `postedAt` nullable → falls back to `receivedAt`/`firstSeenAt` | `publishedAt` (always set) | `publishedAt` + `expiresAt` | `publication_date` (always set) | `epoch` (unix seconds), ISO `date` fallback — undatable rows dropped in fetcher |
+| Platform-specific fields | jobType, budget/budgetMax, experienceLevel, duration, connects, hoursPerWeek, skills[], client{Location,PaymentVerified,TotalSpent,HireRate,Rating,AvgRate}, scores, `upworkUrl` (not `url`), receivedAt | Minimal: title, company (dc:creator), url, description | region, country, state, skills[], category, type, expiresAt, descriptionHtml | companyName, companyLogo, category, jobType, salary, candidateRequiredLocation, descriptionHtml | companyName, applyUrl (only when ≠ url), companyLogo, location, tags[], salaryMin/salaryMax (0 → null), descriptionHtml |
+| Quirks handled in code | Titles like "Company: Role" — n/a; HTML-stripped descriptions; fresh-only sort | Company parsed nowhere — straight from feed author | Company parsed from title prefix before the first colon (`parseWwrCompany`) | Description arrives as HTML → stripped copy kept alongside | Legal-notice first row; HTML descriptions stripped; company names arrive HTML-encoded ("H&amp;M") → decoded |
+| Filters (beyond keyword score) | Yes — `UpworkFilters` (keywords any/all, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly) → `ignoreReason: "filter"` | No | No | No | No |
+| AI prompt enrichment | Full context block (budget, client signals, Vibeworker scores) | None (title + description only) | Context block (region/country/type/skills/expires) | Context block (category/type/salary/location) | Context block (company/location/tags/salary range) |
+| Feed registered in `Feed` table | No (legacy feed disabled — endpoint returns 401) | Yes, seeded | Yes, seeded | No (API needs no registry) | No (API needs no registry) |
+| Table | `upwork_jobs` (`UpworkJob`) | `baaeed_jobs` (`BaaeedJob`) | `wwr_jobs` (`WwrJob`) | `remotive_jobs` (`RemotiveJob`) | `remoteok_jobs` (`RemoteOkJob`) |
+| Thresholds (defaults) | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 |
 
 Shared across all platforms: global `ScoringRule` keyword weights, shared `AiBudget` (`maxJobsPerCheck`, default 10 per cron run), shared Telegram bot, per-platform keyword/Telegram thresholds, notification backfill sweep, retention archiving, and unified `JobStatus` lifecycle (NEW → PROCESSING → READY/AI_FAILED → APPLIED/IGNORED/ARCHIVED).

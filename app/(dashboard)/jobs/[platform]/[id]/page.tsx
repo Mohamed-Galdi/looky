@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { UpworkJob, WwrJob, RemotiveJob } from "@prisma/client";
+import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
@@ -47,6 +47,8 @@ export default async function JobDetailPage({
       await prisma.wwrJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else if (platform === "remotive") {
       await prisma.remotiveJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    } else if (platform === "remoteok") {
+      await prisma.remoteOkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else {
       await prisma.baaeedJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     }
@@ -178,6 +180,36 @@ export default async function JobDetailPage({
         );
       })()}
 
+      {platform === "remoteok" && (() => {
+        const r = job as RemoteOkJob;
+        const salary =
+          r.salaryMin !== null && r.salaryMax !== null
+            ? `$${r.salaryMin}–$${r.salaryMax}`
+            : r.salaryMin !== null
+              ? `from $${r.salaryMin}`
+              : r.salaryMax !== null
+                ? `up to $${r.salaryMax}`
+                : "—";
+        return (
+          <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Detail label="Location" value={r.location ?? "—"} />
+            <Detail label="Salary range" value={salary} />
+            {Array.isArray(r.tags) && r.tags.length > 0 && (
+              <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+                <p className="text-xs font-medium text-muted-foreground">Tags</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {r.tags.map((tag: unknown, index: number) => (
+                    <Badge key={index} variant="secondary">
+                      {String(tag)}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
+
       {isProcessing && (
         <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
           AI scoring is in progress — refresh shortly.
@@ -287,6 +319,7 @@ function platformLabel(platform: PlatformSlug): string {
   if (platform === "upwork") return "Upwork";
   if (platform === "wwr") return "We Work Remotely";
   if (platform === "remotive") return "Remotive";
+  if (platform === "remoteok") return "Remote OK";
   return "Baaeed";
 }
 

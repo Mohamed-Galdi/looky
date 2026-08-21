@@ -26,7 +26,9 @@ export async function POST(
         ? await prisma.wwrJob.findUnique({ where: { id } })
         : platformSlug === "remotive"
           ? await prisma.remotiveJob.findUnique({ where: { id } })
-          : await prisma.baaeedJob.findUnique({ where: { id } });
+          : platformSlug === "remoteok"
+            ? await prisma.remoteOkJob.findUnique({ where: { id } })
+            : await prisma.baaeedJob.findUnique({ where: { id } });
   if (!job) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
   }
@@ -42,7 +44,9 @@ export async function POST(
         ? await prisma.wwrJob.findUnique({ where: { id } })
         : platformSlug === "remotive"
           ? await prisma.remotiveJob.findUnique({ where: { id } })
-          : await prisma.baaeedJob.findUnique({ where: { id } });
+          : platformSlug === "remoteok"
+            ? await prisma.remoteOkJob.findUnique({ where: { id } })
+            : await prisma.baaeedJob.findUnique({ where: { id } });
 
   return NextResponse.json({ result, notify, job: updated });
 }

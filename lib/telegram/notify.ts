@@ -33,7 +33,9 @@ export async function maybeNotifyJob(
         ? await prisma.wwrJob.findUnique({ where: { id: jobId } })
         : platform === "remotive"
           ? await prisma.remotiveJob.findUnique({ where: { id: jobId } })
-          : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+          : platform === "remoteok"
+            ? await prisma.remoteOkJob.findUnique({ where: { id: jobId } })
+            : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
   if (!found || found.aiScore === null || found.notified) {
     return { sent: false, skipped: true, error: null };
@@ -67,10 +69,15 @@ export async function maybeNotifyJob(
               where: { id: jobId, notified: false },
               data: { notified: true },
             })
-          : await prisma.baaeedJob.updateMany({
-              where: { id: jobId, notified: false },
-              data: { notified: true },
-            });
+          : platform === "remoteok"
+            ? await prisma.remoteOkJob.updateMany({
+                where: { id: jobId, notified: false },
+                data: { notified: true },
+              })
+            : await prisma.baaeedJob.updateMany({
+                where: { id: jobId, notified: false },
+                data: { notified: true },
+              });
   if (claim.count === 0) {
     return { sent: false, skipped: true, error: null };
   }
@@ -119,6 +126,11 @@ export async function maybeNotifyJob(
       });
     } else if (platform === "remotive") {
       await prisma.remotiveJob.updateMany({
+        where: { id: jobId, notified: true },
+        data: { notified: false },
+      });
+    } else if (platform === "remoteok") {
+      await prisma.remoteOkJob.updateMany({
         where: { id: jobId, notified: true },
         data: { notified: false },
       });

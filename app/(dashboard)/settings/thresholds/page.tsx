@@ -18,6 +18,8 @@ export default async function ThresholdsSettingsPage() {
     wwrTelegramThreshold: settings?.wwrTelegramThreshold ?? 70,
     remotiveKeywordThreshold: settings?.remotiveKeywordThreshold ?? 30,
     remotiveTelegramThreshold: settings?.remotiveTelegramThreshold ?? 70,
+    remoteokKeywordThreshold: settings?.remoteokKeywordThreshold ?? 30,
+    remoteokTelegramThreshold: settings?.remoteokTelegramThreshold ?? 70,
   };
 
   return <ThresholdsForm initial={initial} />;

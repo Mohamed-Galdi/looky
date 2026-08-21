@@ -33,6 +33,8 @@ async function main() {
       wwrTelegramThreshold: 70,
       remotiveKeywordThreshold: 30,
       remotiveTelegramThreshold: 70,
+      remoteokKeywordThreshold: 30,
+      remoteokTelegramThreshold: 70,
       timezone: "Africa/Casablanca",
       maxJobsPerCheck: 10,
       historyRetentionDays: null,
@@ -340,7 +342,7 @@ I'm open to a wide range of remote opportunities where I can contribute my techn
     },
   });
 
-  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed + WWR feeds, and synced global ScoringRule rows. Remotive thresholds set to defaults (30/70).");
+  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed + WWR feeds, and synced global ScoringRule rows. Remotive + Remote OK thresholds set to defaults (30/70).");
 }
 
 main()

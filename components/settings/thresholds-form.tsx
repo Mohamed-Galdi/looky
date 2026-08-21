@@ -15,6 +15,8 @@ export interface ThresholdsData {
   wwrTelegramThreshold: number;
   remotiveKeywordThreshold: number;
   remotiveTelegramThreshold: number;
+  remoteokKeywordThreshold: number;
+  remoteokTelegramThreshold: number;
 }
 
 interface ThresholdsFormProps {
@@ -214,6 +216,45 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
               max="100"
               value={form.remotiveTelegramThreshold}
               onChange={(e) => update("remotiveTelegramThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum AI score before a Telegram message is sent.
+            </p>
+          </div>
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
+          <div>
+            <h2 className="text-lg font-semibold">Remote OK</h2>
+            <p className="text-sm text-muted-foreground">
+              Gates for Remote OK listings — API source, pure keyword score.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-remoteok-keyword">Keyword threshold</Label>
+            <Input
+              id="threshold-remoteok-keyword"
+              type="number"
+              min="0"
+              max="1000"
+              value={form.remoteokKeywordThreshold}
+              onChange={(e) => update("remoteokKeywordThreshold", Number(e.target.value) || 0)}
+              className="max-w-32 tabular-nums"
+            />
+            <p className="text-xs text-muted-foreground">
+              Minimum keyword score before a job reaches the AI scan.
+            </p>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="threshold-remoteok-notify">Notification threshold</Label>
+            <Input
+              id="threshold-remoteok-notify"
+              type="number"
+              min="0"
+              max="100"
+              value={form.remoteokTelegramThreshold}
+              onChange={(e) => update("remoteokTelegramThreshold", Number(e.target.value) || 0)}
               className="max-w-32 tabular-nums"
             />
             <p className="text-xs text-muted-foreground">

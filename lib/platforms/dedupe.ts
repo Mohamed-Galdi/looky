@@ -157,3 +157,47 @@ export async function matchExistingRemotiveJob(item: RemotiveItemLike): Promise<
   });
   return fallback;
 }
+
+export interface RemoteOkItemLike {
+  externalId: string;
+  title: string;
+  companyName?: string | null;
+  publishedAt: Date;
+}
+
+/**
+ * Returns the existing Remote OK job when the incoming item is a duplicate
+ * (bumping lastSeenAt), or null when it should be inserted.
+ *
+ * 1. match on externalId (unique — Remote OK's job id)
+ * 2. fallback: match on (titleNormalized, publishedAt); same title+time with a
+ *    different company is treated as a genuine repost → new job.
+ */
+export async function matchExistingRemoteOkJob(item: RemoteOkItemLike): Promise<{ id: string } | null> {
+  const existing = await prisma.remoteOkJob.findUnique({ where: { externalId: item.externalId } });
+  if (existing) {
+    await prisma.remoteOkJob.update({
+      where: { id: existing.id },
+      data: { lastSeenAt: new Date() },
+    });
+    return existing;
+  }
+
+  const titleNormalized = normalizeTitle(item.title);
+  const fallback = await prisma.remoteOkJob.findFirst({
+    where: { titleNormalized, publishedAt: item.publishedAt },
+  });
+  if (!fallback) return null;
+
+  const itemCompany = item.companyName?.trim().toLowerCase();
+  const existingCompany = fallback.companyName?.trim().toLowerCase();
+  if (itemCompany && existingCompany && itemCompany !== existingCompany) {
+    return null;
+  }
+
+  await prisma.remoteOkJob.update({
+    where: { id: fallback.id },
+    data: { lastSeenAt: new Date() },
+  });
+  return fallback;
+}

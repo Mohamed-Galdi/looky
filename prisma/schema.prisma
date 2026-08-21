@@ -165,6 +165,46 @@ model RemotiveJob {
   @@map("remotive_jobs")
 }
 
+// Remote OK jobs from the public Remote OK API (https://remoteok.com/api).
+// API source (not RSS) — one consolidated request per scheduled run, no auth
+// and no documented rate limit. The first response row is a legal-notice
+// object, dropped in the fetcher. `description` is the HTML-stripped text used
+// by scoring and the AI pipeline; `descriptionHtml` keeps the original listing.
+model RemoteOkJob {
+  id              String    @id @default(cuid())
+  externalId      String    @unique // Remote OK's job id
+  title           String
+  titleNormalized String
+  companyName     String?
+  url             String    // original Remote OK listing URL
+  applyUrl        String?   // direct application URL when it differs from url
+  companyLogo     String?
+  location        String?
+  tags            Json?     // string[] of tags from the API
+  salaryMin       Float?
+  salaryMax       Float?
+  description     String    @db.Text // HTML-stripped plain text for scoring/AI
+  descriptionHtml String?   @db.Text // original HTML listing content
+  publishedAt     DateTime
+  firstSeenAt     DateTime  @default(now())
+  lastSeenAt      DateTime  @default(now())
+  keywordScore    Int       @default(0)
+  aiScore         Int?
+  summary         String?   @db.Text
+  proposal        String?   @db.Text
+  reasoning       String?   @db.Text
+  status          JobStatus @default(NEW)
+  ignoreReason    String?   // "low_score" | "manual"
+  notified        Boolean   @default(false)
+  appliedAt       DateTime?
+  viewedAt        DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([titleNormalized, publishedAt])
+  @@index([status])
+  @@map("remoteok_jobs")
+}
+
 // Baaeed jobs, normalized from Baaeed's RSS feed. Same shared shape as
 // UpworkJob so the AI pipeline, notifications, stats and archive behave
 // identically for both platforms.
@@ -287,6 +327,11 @@ model Settings {
   remotiveKeywordThreshold  Int     @default(30)
   remotiveTelegramThreshold Int     @default(70)
   remotiveLastFetchedAt     DateTime? // rate-limit guard: 4 requests/day max
+
+  // Remote OK platform configuration (public API source — no auth, no documented
+  // rate limit; no filters, keyword score + threshold)
+  remoteokKeywordThreshold  Int     @default(30)
+  remoteokTelegramThreshold Int     @default(70)
 
   updatedAt           DateTime @updatedAt
 }

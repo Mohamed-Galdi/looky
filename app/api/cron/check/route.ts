@@ -9,6 +9,7 @@ import {
   matchExistingUpworkJob,
   matchExistingWwrJob,
   matchExistingRemotiveJob,
+  matchExistingRemoteOkJob,
 } from "@/lib/platforms/dedupe";
 import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
@@ -20,6 +21,7 @@ import {
 import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
 import { freshestAllowedAtFor, maxAgeHoursFor } from "@/lib/platforms/freshness";
 import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
+import { fetchRemoteOkJobs } from "@/lib/remoteok/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
@@ -118,6 +120,14 @@ export async function POST(request: NextRequest) {
     errors,
   });
 
+  await runRemoteOkPipeline({
+    rules: allRules,
+    settings,
+    budget,
+    counters,
+    errors,
+  });
+
   await runUpworkPipeline({
     rules: allRules,
     settings,
@@ -160,10 +170,17 @@ async function backfillNotifications(
       baaeed: telegramThresholdFor(settings, "baaeed"),
       wwr: telegramThresholdFor(settings, "wwr"),
       remotive: telegramThresholdFor(settings, "remotive"),
+      remoteok: telegramThresholdFor(settings, "remoteok"),
     };
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
-    const [upworkBacklog, baaeedBacklog, wwrBacklog, remotiveBacklog] = await Promise.all([
+    const [
+      upworkBacklog,
+      baaeedBacklog,
+      wwrBacklog,
+      remotiveBacklog,
+      remoteokBacklog,
+    ] = await Promise.all([
       prisma.upworkJob.findMany({
         where: {
           notified: false,
@@ -204,6 +221,16 @@ async function backfillNotifications(
         take: 5,
         select: { id: true },
       }),
+      prisma.remoteOkJob.findMany({
+        where: {
+          notified: false,
+          status: { in: statuses },
+          aiScore: { not: null, gte: thresholds.remoteok },
+        },
+        orderBy: { firstSeenAt: "asc" },
+        take: 5,
+        select: { id: true },
+      }),
     ]);
 
     for (const { id } of upworkBacklog) {
@@ -223,6 +250,11 @@ async function backfillNotifications(
     }
     for (const { id } of remotiveBacklog) {
       const notify = await maybeNotifyJob(id, "remotive");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of remoteokBacklog) {
+      const notify = await maybeNotifyJob(id, "remoteok");
       if (notify.sent) counters.backfilled += 1;
       else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
     }
@@ -543,6 +575,84 @@ async function runRemotivePipeline(opts: {
       error: error instanceof Error ? error.message : String(error),
     });
     console.error("[cron/check] remotive pipeline failed:", error);
+  }
+}
+
+// Remote OK API pipeline — single consolidated request to the public endpoint.
+// No auth and no documented rate limit, so it runs on every check like Upwork;
+// the freshness ceiling drops the API's months-old tail before storage. The
+// legal-notice first row and undatable rows are already filtered by the fetcher.
+async function runRemoteOkPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  opts.counters.platformsProcessed += 1;
+
+  try {
+    const items = await fetchRemoteOkJobs();
+    const keywordThreshold = keywordThresholdFor(opts.settings, "remoteok");
+    // The API returns the full recent history; anything past the ceiling is
+    // skipped so it never reaches the DB or AI budget.
+    const minPublishedAt = freshestAllowedAtFor("remoteok");
+
+    for (const item of items) {
+      if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
+        opts.counters.staleSkipped += 1;
+        continue;
+      }
+
+      const existing = await matchExistingRemoteOkJob(item);
+      if (existing) {
+        opts.counters.duplicated += 1;
+        continue;
+      }
+
+      const keywordScore = scoreJob(
+        { title: item.title, description: item.description },
+        opts.rules
+      );
+      const belowThreshold = keywordScore < keywordThreshold;
+
+      const job = await prisma.remoteOkJob.create({
+        data: {
+          externalId: item.externalId,
+          title: item.title,
+          titleNormalized: normalizeTitle(item.title),
+          companyName: item.companyName,
+          url: item.url,
+          applyUrl: item.applyUrl,
+          companyLogo: item.companyLogo,
+          location: item.location,
+          tags: (item.tags.length > 0 ? item.tags : undefined) as Prisma.InputJsonValue | undefined,
+          salaryMin: item.salaryMin,
+          salaryMax: item.salaryMax,
+          description: item.description,
+          descriptionHtml: item.descriptionHtml,
+          publishedAt: item.publishedAt,
+          keywordScore,
+          status: belowThreshold ? "IGNORED" : "NEW",
+          ignoreReason: belowThreshold ? "low_score" : null,
+        },
+      });
+      opts.counters.created += 1;
+
+      if (belowThreshold) {
+        opts.counters.ignored += 1;
+        continue;
+      }
+
+      await processNewJob({ jobId: job.id, platform: "remoteok", budget: opts.budget, counters: opts.counters });
+    }
+  } catch (error) {
+    opts.errors.push({
+      platform: "remoteok",
+      source: "remoteok-api",
+      error: error instanceof Error ? error.message : String(error),
+    });
+    console.error("[cron/check] remoteok pipeline failed:", error);
   }
 }
 

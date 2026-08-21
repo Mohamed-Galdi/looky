@@ -10,6 +10,7 @@ const PLATFORMS: Array<{ slug: PlatformSlug; label: string }> = [
   { slug: "baaeed", label: "Baaeed" },
   { slug: "wwr", label: "We Work Remotely" },
   { slug: "remotive", label: "Remotive" },
+  { slug: "remoteok", label: "Remote OK" },
 ];
 
 interface JobsPlatformTabsProps {

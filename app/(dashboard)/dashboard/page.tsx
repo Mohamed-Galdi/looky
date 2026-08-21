@@ -44,7 +44,7 @@ export default async function DashboardPage() {
         <StatCard
           label="High Score"
           value={overview.highScore}
-          hint={`AI score \u2265 ${overview.upworkThreshold} upwork / ${overview.baaeedThreshold} baaeed / ${overview.wwrThreshold} wwr / ${overview.remotiveThreshold} remotive`}
+          hint={`AI score \u2265 ${overview.upworkThreshold} upwork / ${overview.baaeedThreshold} baaeed / ${overview.wwrThreshold} wwr / ${overview.remotiveThreshold} remotive / ${overview.remoteokThreshold} remoteok`}
           icon={Flame}
         />
         <StatCard

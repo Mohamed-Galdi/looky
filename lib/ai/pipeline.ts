@@ -43,7 +43,7 @@ export async function loadAiContext(): Promise<AiContext> {
 
   // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
   // platform, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied] = await Promise.all([
+  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -68,9 +68,21 @@ export async function loadAiContext(): Promise<AiContext> {
       take: 5,
       select: { proposal: true, appliedAt: true },
     }),
+    prisma.remoteOkJob.findMany({
+      where: { status: "APPLIED", proposal: { not: null } },
+      orderBy: { appliedAt: "desc" },
+      take: 5,
+      select: { proposal: true, appliedAt: true },
+    }),
   ]);
 
-  const recentProposals = [...upworkApplied, ...baaeedApplied, ...wwrApplied, ...remotiveApplied]
+  const recentProposals = [
+    ...upworkApplied,
+    ...baaeedApplied,
+    ...wwrApplied,
+    ...remotiveApplied,
+    ...remoteokApplied,
+  ]
     .filter((job) => job.proposal && job.appliedAt)
     .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
     .slice(0, 5)
@@ -320,6 +332,32 @@ function formatRemotiveContext(job: RemotivePromptContext): string {
   return parts.length ? parts.join("\n") : "";
 }
 
+// Remote OK-specific prompt enrichment: company, location, tags and salary
+// range give the AI full context for scoring — same philosophy as the other
+// platform context blocks.
+interface RemoteOkPromptContext {
+  companyName: string | null;
+  location: string | null;
+  tags: unknown;
+  salaryMin: number | null;
+  salaryMax: number | null;
+}
+
+function formatRemoteOkContext(job: RemoteOkPromptContext): string {
+  const parts: string[] = [];
+  if (job.companyName) parts.push(`Company: ${job.companyName}`);
+  if (job.location) parts.push(`Location: ${job.location}`);
+  if (Array.isArray(job.tags) && job.tags.length > 0) parts.push(`Tags: ${job.tags.join(", ")}`);
+  if (typeof job.salaryMin === "number" && typeof job.salaryMax === "number" && job.salaryMin > 0 && job.salaryMax > 0) {
+    parts.push(`Salary range: $${job.salaryMin}–$${job.salaryMax}`);
+  } else if (typeof job.salaryMin === "number" && job.salaryMin > 0) {
+    parts.push(`Minimum salary: $${job.salaryMin}`);
+  } else if (typeof job.salaryMax === "number" && job.salaryMax > 0) {
+    parts.push(`Maximum salary: $${job.salaryMax}`);
+  }
+  return parts.length ? parts.join("\n") : "";
+}
+
 async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<PromptJobLike | null> {
   if (platform === "upwork") {
     const job = await prisma.upworkJob.findUnique({ where: { id: jobId } });
@@ -356,6 +394,19 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
       description: job.description,
       keywordScore: job.keywordScore,
       platformContext: formatRemotiveContext(job),
+    };
+  }
+
+  if (platform === "remoteok") {
+    const job = await prisma.remoteOkJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return {
+      title: job.title,
+      platform: "remoteok",
+      company: job.companyName,
+      description: job.description,
+      keywordScore: job.keywordScore,
+      platformContext: formatRemoteOkContext(job),
     };
   }
 
