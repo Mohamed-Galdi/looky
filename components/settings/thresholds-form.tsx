@@ -17,6 +17,8 @@ export interface ThresholdsData {
   remotiveTelegramThreshold: number;
   remoteokKeywordThreshold: number;
   remoteokTelegramThreshold: number;
+  himalayasKeywordThreshold: number;
+  himalayasTelegramThreshold: number;
 }
 
 interface ThresholdsFormProps {
@@ -105,6 +107,12 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
               Minimum AI score before a Telegram message is sent.
             </p>
           </div>
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
+          <div><h2 className="text-lg font-semibold">Himalayas</h2><p className="text-sm text-muted-foreground">Gates for Himalayas listings — public API source.</p></div>
+          <div className="grid gap-1.5"><Label htmlFor="threshold-himalayas-keyword">Keyword threshold</Label><Input id="threshold-himalayas-keyword" type="number" min="0" max="1000" value={form.himalayasKeywordThreshold} onChange={(e) => update("himalayasKeywordThreshold", Number(e.target.value) || 0)} className="max-w-32 tabular-nums" /><p className="text-xs text-muted-foreground">Minimum keyword score before a job reaches the AI scan.</p></div>
+          <div className="grid gap-1.5"><Label htmlFor="threshold-himalayas-notify">Notification threshold</Label><Input id="threshold-himalayas-notify" type="number" min="0" max="100" value={form.himalayasTelegramThreshold} onChange={(e) => update("himalayasTelegramThreshold", Number(e.target.value) || 0)} className="max-w-32 tabular-nums" /><p className="text-xs text-muted-foreground">Minimum AI score before a Telegram message is sent.</p></div>
         </section>
 
         <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">

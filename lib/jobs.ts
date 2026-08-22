@@ -7,6 +7,7 @@ import type {
   WwrJob,
   RemotiveJob,
   RemoteOkJob,
+  HimalayasJob,
 } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
 import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
@@ -20,7 +21,7 @@ import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 // shared shape; these helpers pick the right model so the AI pipeline, notify,
 // stats, archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob;
+export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob | HimalayasJob;
 
 export function jobUrl(job: AnyJob): string {
   return "upworkUrl" in job ? job.upworkUrl : job.url;
@@ -50,6 +51,7 @@ export async function findJob(
   if (platform === "remoteok") {
     return prisma.remoteOkJob.findUnique({ where: { id } });
   }
+  if (platform === "himalayas") return prisma.himalayasJob.findUnique({ where: { id } });
   return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
@@ -70,6 +72,7 @@ export async function updateJob(
   if (platform === "remoteok") {
     return prisma.remoteOkJob.update({ where: { id }, data });
   }
+  if (platform === "himalayas") return prisma.himalayasJob.update({ where: { id }, data: data as Prisma.HimalayasJobUpdateInput });
   return prisma.baaeedJob.update({ where: { id }, data });
 }
 
@@ -89,6 +92,7 @@ export async function countJobs(
   if (platform === "remoteok") {
     return prisma.remoteOkJob.count({ where: where as Prisma.RemoteOkJobWhereInput });
   }
+  if (platform === "himalayas") return prisma.himalayasJob.count({ where: where as Prisma.HimalayasJobWhereInput });
   return prisma.baaeedJob.count({ where });
 }
 
@@ -192,6 +196,15 @@ export async function listJobs(params: ListJobsParams) {
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
+    ]);
+    return { jobs, total };
+  }
+
+  if (platform === "himalayas") {
+    const himalayasWhere = where as Prisma.HimalayasJobWhereInput;
+    const [total, jobs] = await Promise.all([
+      prisma.himalayasJob.count({ where: himalayasWhere }),
+      prisma.himalayasJob.findMany({ where: himalayasWhere, orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }], skip: (page - 1) * pageSize, take: pageSize }),
     ]);
     return { jobs, total };
   }

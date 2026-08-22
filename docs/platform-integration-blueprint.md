@@ -273,7 +273,7 @@ Run through all of it before calling the integration done:
 
 ## 13. Appendix — Integrated platforms registry
 
-The five platforms as actually implemented. Keep this table current whenever a platform is added or its constraints change.
+The six platforms as actually implemented. Keep this table current whenever a platform is added or its constraints change.
 
 | | **Upwork** | **Baaeed** | **We Work Remotely** | **Remotive** | **Remote OK** |
 | --- | --- | --- | --- | --- | --- |
@@ -295,5 +295,7 @@ The five platforms as actually implemented. Keep this table current whenever a p
 | Feed registered in `Feed` table | No (legacy feed disabled — endpoint returns 401) | Yes, seeded | Yes, seeded | No (API needs no registry) | No (API needs no registry) |
 | Table | `upwork_jobs` (`UpworkJob`) | `baaeed_jobs` (`BaaeedJob`) | `wwr_jobs` (`WwrJob`) | `remotive_jobs` (`RemotiveJob`) | `remoteok_jobs` (`RemoteOkJob`) |
 | Thresholds (defaults) | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 |
+
+Himalayas uses `GET https://himalayas.app/jobs/api?limit=20`, `guid` as its stable ID, a seven-day freshness ceiling (`HIMALAYAS_MAX_AGE_HOURS`), and stores salary, category, location/timezone restrictions, expiry, and application link metadata. Its source attribution is preserved by linking the original Himalayas application URL.
 
 Shared across all platforms: global `ScoringRule` keyword weights, shared `AiBudget` (`maxJobsPerCheck`, default 10 per cron run), shared Telegram bot, per-platform keyword/Telegram thresholds, notification backfill sweep, retention archiving, and unified `JobStatus` lifecycle (NEW → PROCESSING → READY/AI_FAILED → APPLIED/IGNORED/ARCHIVED).

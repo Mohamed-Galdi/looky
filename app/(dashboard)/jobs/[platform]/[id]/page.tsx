@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob } from "@prisma/client";
+import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob, HimalayasJob } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
@@ -49,6 +49,8 @@ export default async function JobDetailPage({
       await prisma.remotiveJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else if (platform === "remoteok") {
       await prisma.remoteOkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    } else if (platform === "himalayas") {
+      await prisma.himalayasJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else {
       await prisma.baaeedJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     }
@@ -210,6 +212,22 @@ export default async function JobDetailPage({
         );
       })()}
 
+      {platform === "himalayas" && (() => {
+        const h = job as HimalayasJob;
+        const salary = h.minSalary !== null || h.maxSalary !== null
+          ? `${h.minSalary ?? h.maxSalary}–${h.maxSalary ?? h.minSalary} ${h.currency ?? ""} ${h.salaryPeriod ?? "annual"}`
+          : "—";
+        const list = (value: unknown) => Array.isArray(value) ? value.map(String).join(", ") : "—";
+        return <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Employment type" value={h.employmentType ?? "—"} />
+          <Detail label="Salary" value={salary} />
+          <Detail label="Locations" value={list(h.locationRestrictions)} />
+          <Detail label="Timezones" value={list(h.timezoneRestriction)} />
+          <Detail label="Expires" value={h.expiresAt ? formatDate(h.expiresAt) : "—"} />
+          <Detail label="Source" value="Himalayas" />
+        </section>;
+      })()}
+
       {isProcessing && (
         <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
           AI scoring is in progress — refresh shortly.
@@ -320,6 +338,7 @@ function platformLabel(platform: PlatformSlug): string {
   if (platform === "wwr") return "We Work Remotely";
   if (platform === "remotive") return "Remotive";
   if (platform === "remoteok") return "Remote OK";
+  if (platform === "himalayas") return "Himalayas";
   return "Baaeed";
 }
 

@@ -35,6 +35,8 @@ async function main() {
       remotiveTelegramThreshold: 70,
       remoteokKeywordThreshold: 30,
       remoteokTelegramThreshold: 70,
+      himalayasKeywordThreshold: 30,
+      himalayasTelegramThreshold: 70,
       timezone: "Africa/Casablanca",
       maxJobsPerCheck: 10,
       historyRetentionDays: null,

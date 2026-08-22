@@ -205,6 +205,51 @@ model RemoteOkJob {
   @@map("remoteok_jobs")
 }
 
+// Himalayas jobs from the public backend API. `description` is plain text for
+// scoring/AI; the original HTML is retained for display/debugging.
+model HimalayasJob {
+  id                    String    @id @default(cuid())
+  externalId            String    @unique // Himalayas guid
+  title                 String
+  titleNormalized       String
+  companyName           String?
+  companySlug           String?
+  companyLogo           String?
+  url                   String
+  applicationLink       String?
+  employmentType        String?
+  locationRestrictions  Json?
+  timezoneRestriction   Json?
+  category              Json?
+  parentCategories      Json?
+  minSalary             Float?
+  maxSalary             Float?
+  salaryPeriod          String?
+  currency              String?
+  description           String    @db.Text
+  descriptionHtml       String?   @db.Text
+  excerpt               String?   @db.Text
+  publishedAt           DateTime
+  expiresAt             DateTime?
+  firstSeenAt           DateTime  @default(now())
+  lastSeenAt            DateTime  @default(now())
+  keywordScore          Int       @default(0)
+  aiScore               Int?
+  summary               String?   @db.Text
+  proposal              String?   @db.Text
+  reasoning             String?   @db.Text
+  status                JobStatus @default(NEW)
+  ignoreReason          String?
+  notified              Boolean   @default(false)
+  appliedAt             DateTime?
+  viewedAt              DateTime?
+  createdAt             DateTime  @default(now())
+
+  @@index([titleNormalized, publishedAt])
+  @@index([status])
+  @@map("himalayas_jobs")
+}
+
 // Baaeed jobs, normalized from Baaeed's RSS feed. Same shared shape as
 // UpworkJob so the AI pipeline, notifications, stats and archive behave
 // identically for both platforms.
@@ -332,6 +377,10 @@ model Settings {
   // rate limit; no filters, keyword score + threshold)
   remoteokKeywordThreshold  Int     @default(30)
   remoteokTelegramThreshold Int     @default(70)
+
+  // Himalayas platform configuration (public API source)
+  himalayasKeywordThreshold  Int     @default(30)
+  himalayasTelegramThreshold Int     @default(70)
 
   updatedAt           DateTime @updatedAt
 }

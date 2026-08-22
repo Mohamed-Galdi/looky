@@ -43,7 +43,7 @@ export async function loadAiContext(): Promise<AiContext> {
 
   // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
   // platform, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied] = await Promise.all([
+  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -74,6 +74,7 @@ export async function loadAiContext(): Promise<AiContext> {
       take: 5,
       select: { proposal: true, appliedAt: true },
     }),
+    prisma.himalayasJob.findMany({ where: { status: "APPLIED", proposal: { not: null } }, orderBy: { appliedAt: "desc" }, take: 5, select: { proposal: true, appliedAt: true } }),
   ]);
 
   const recentProposals = [
@@ -82,6 +83,7 @@ export async function loadAiContext(): Promise<AiContext> {
     ...wwrApplied,
     ...remotiveApplied,
     ...remoteokApplied,
+    ...himalayasApplied,
   ]
     .filter((job) => job.proposal && job.appliedAt)
     .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
@@ -322,6 +324,24 @@ interface RemotivePromptContext {
   candidateRequiredLocation: string | null;
 }
 
+interface HimalayasPromptContext {
+  companyName: string | null; employmentType: string | null; locationRestrictions: unknown;
+  timezoneRestriction: unknown; category: unknown; minSalary: number | null; maxSalary: number | null;
+  salaryPeriod: string | null; currency: string | null; expiresAt: Date | null;
+}
+
+function formatHimalayasContext(job: HimalayasPromptContext): string {
+  const parts: string[] = [];
+  if (job.companyName) parts.push(`Company: ${job.companyName}`);
+  if (job.employmentType) parts.push(`Employment type: ${job.employmentType}`);
+  if (Array.isArray(job.locationRestrictions) && job.locationRestrictions.length) parts.push(`Location restrictions: ${job.locationRestrictions.join(", ")}`);
+  if (Array.isArray(job.timezoneRestriction) && job.timezoneRestriction.length) parts.push(`Timezone restrictions: ${job.timezoneRestriction.join(", ")}`);
+  if (Array.isArray(job.category) && job.category.length) parts.push(`Categories: ${job.category.join(", ")}`);
+  if (job.minSalary !== null || job.maxSalary !== null) parts.push(`Salary: ${job.minSalary ?? job.maxSalary}–${job.maxSalary ?? job.minSalary} ${job.currency ?? ""} ${job.salaryPeriod ?? "annual"}`.trim());
+  if (job.expiresAt) parts.push(`Listing expires: ${job.expiresAt.toISOString()}`);
+  return parts.join("\n");
+}
+
 function formatRemotiveContext(job: RemotivePromptContext): string {
   const parts: string[] = [];
   if (job.companyName) parts.push(`Company: ${job.companyName}`);
@@ -408,6 +428,12 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
       keywordScore: job.keywordScore,
       platformContext: formatRemoteOkContext(job),
     };
+  }
+
+  if (platform === "himalayas") {
+    const job = await prisma.himalayasJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return { title: job.title, platform: "himalayas", company: job.companyName, description: job.description, keywordScore: job.keywordScore, platformContext: formatHimalayasContext(job) };
   }
 
   const job = await prisma.baaeedJob.findUnique({ where: { id: jobId } });

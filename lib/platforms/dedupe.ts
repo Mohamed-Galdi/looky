@@ -165,6 +165,30 @@ export interface RemoteOkItemLike {
   publishedAt: Date;
 }
 
+export interface HimalayasItemLike {
+  externalId: string;
+  title: string;
+  companyName?: string | null;
+  publishedAt: Date;
+}
+
+export async function matchExistingHimalayasJob(item: HimalayasItemLike): Promise<{ id: string } | null> {
+  const existing = await prisma.himalayasJob.findUnique({ where: { externalId: item.externalId } });
+  if (existing) {
+    await prisma.himalayasJob.update({ where: { id: existing.id }, data: { lastSeenAt: new Date() } });
+    return existing;
+  }
+  const fallback = await prisma.himalayasJob.findFirst({
+    where: { titleNormalized: normalizeTitle(item.title), publishedAt: item.publishedAt },
+  });
+  if (!fallback) return null;
+  const company = item.companyName?.trim().toLowerCase();
+  const existingCompany = fallback.companyName?.trim().toLowerCase();
+  if (company && existingCompany && company !== existingCompany) return null;
+  await prisma.himalayasJob.update({ where: { id: fallback.id }, data: { lastSeenAt: new Date() } });
+  return fallback;
+}
+
 /**
  * Returns the existing Remote OK job when the incoming item is a duplicate
  * (bumping lastSeenAt), or null when it should be inserted.

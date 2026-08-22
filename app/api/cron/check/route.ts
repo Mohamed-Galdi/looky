@@ -10,6 +10,7 @@ import {
   matchExistingWwrJob,
   matchExistingRemotiveJob,
   matchExistingRemoteOkJob,
+  matchExistingHimalayasJob,
 } from "@/lib/platforms/dedupe";
 import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
@@ -22,6 +23,7 @@ import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
 import { freshestAllowedAtFor, maxAgeHoursFor } from "@/lib/platforms/freshness";
 import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
 import { fetchRemoteOkJobs } from "@/lib/remoteok/fetcher";
+import { fetchHimalayasJobs } from "@/lib/himalayas/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
@@ -128,6 +130,8 @@ export async function POST(request: NextRequest) {
     errors,
   });
 
+  await runHimalayasPipeline({ rules: allRules, settings, budget, counters, errors });
+
   await runUpworkPipeline({
     rules: allRules,
     settings,
@@ -171,6 +175,7 @@ async function backfillNotifications(
       wwr: telegramThresholdFor(settings, "wwr"),
       remotive: telegramThresholdFor(settings, "remotive"),
       remoteok: telegramThresholdFor(settings, "remoteok"),
+      himalayas: telegramThresholdFor(settings, "himalayas"),
     };
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
@@ -180,6 +185,7 @@ async function backfillNotifications(
       wwrBacklog,
       remotiveBacklog,
       remoteokBacklog,
+      himalayasBacklog,
     ] = await Promise.all([
       prisma.upworkJob.findMany({
         where: {
@@ -231,6 +237,7 @@ async function backfillNotifications(
         take: 5,
         select: { id: true },
       }),
+      prisma.himalayasJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.himalayas } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
     ]);
 
     for (const { id } of upworkBacklog) {
@@ -255,6 +262,11 @@ async function backfillNotifications(
     }
     for (const { id } of remoteokBacklog) {
       const notify = await maybeNotifyJob(id, "remoteok");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of himalayasBacklog) {
+      const notify = await maybeNotifyJob(id, "himalayas");
       if (notify.sent) counters.backfilled += 1;
       else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
     }
@@ -653,6 +665,54 @@ async function runRemoteOkPipeline(opts: {
       error: error instanceof Error ? error.message : String(error),
     });
     console.error("[cron/check] remoteok pipeline failed:", error);
+  }
+}
+
+// Himalayas API pipeline. The first page is enough for hourly monitoring; the
+// provider's freshness gate prevents older feed records from entering Looky.
+async function runHimalayasPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  opts.counters.platformsProcessed += 1;
+  try {
+    const items = await fetchHimalayasJobs();
+    const keywordThreshold = keywordThresholdFor(opts.settings, "himalayas");
+    const minPublishedAt = freshestAllowedAtFor("himalayas");
+    for (const item of items) {
+      if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
+        opts.counters.staleSkipped += 1;
+        continue;
+      }
+      const existing = await matchExistingHimalayasJob(item);
+      if (existing) {
+        opts.counters.duplicated += 1;
+        continue;
+      }
+      const keywordScore = scoreJob({ title: item.title, description: item.description }, opts.rules);
+      const belowThreshold = keywordScore < keywordThreshold;
+      const job = await prisma.himalayasJob.create({ data: {
+        externalId: item.externalId, title: item.title, titleNormalized: normalizeTitle(item.title),
+        companyName: item.companyName, companySlug: item.companySlug, companyLogo: item.companyLogo,
+        url: item.url, applicationLink: item.applicationLink, employmentType: item.employmentType,
+        locationRestrictions: item.locationRestrictions as Prisma.InputJsonValue,
+        timezoneRestriction: item.timezoneRestriction as Prisma.InputJsonValue,
+        category: item.category as Prisma.InputJsonValue, parentCategories: item.parentCategories as Prisma.InputJsonValue,
+        minSalary: item.minSalary, maxSalary: item.maxSalary, salaryPeriod: item.salaryPeriod, currency: item.currency,
+        excerpt: item.excerpt, description: item.description, descriptionHtml: item.descriptionHtml,
+        publishedAt: item.publishedAt, expiresAt: item.expiresAt, keywordScore,
+        status: belowThreshold ? "IGNORED" : "NEW", ignoreReason: belowThreshold ? "low_score" : null,
+      } });
+      opts.counters.created += 1;
+      if (belowThreshold) { opts.counters.ignored += 1; continue; }
+      await processNewJob({ jobId: job.id, platform: "himalayas", budget: opts.budget, counters: opts.counters });
+    }
+  } catch (error) {
+    opts.errors.push({ platform: "himalayas", source: "himalayas-api", error: error instanceof Error ? error.message : String(error) });
+    console.error("[cron/check] himalayas pipeline failed:", error);
   }
 }
 
