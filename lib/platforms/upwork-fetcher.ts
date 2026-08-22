@@ -5,10 +5,10 @@
 // observed returning off-platform URLs, e.g. freelancer.com).
 
 const DEFAULT_KEYWORDS = "web development";
-// Keep small enough to stay under the 100 results/day Vibeworker quota at the
-// hourly cron (24 checks x 3 = 72/day), but large enough to survive stale or
-// off-platform results being filtered out.
-const DEFAULT_LIMIT = 3;
+// Keep within the approximately 100 results/day Vibeworker quota at the
+// hourly cron (24 checks x 4 = 96/day). Four results gives the freshness gate
+// more candidates while the provider still sorts the response newest-first.
+const DEFAULT_LIMIT = 4;
 const DEFAULT_MAX_AGE_HOURS = 24;
 const DEFAULT_ENDPOINT =
   "https://api.apify.com/v2/actors/vibeworker~upwork-jobs-api/run-sync-get-dataset-items";
