@@ -1,6 +1,6 @@
 # Platform Integration Blueprint
 
-How to add a new job platform to Looky. This is the checklist-driven guide derived from how the five current integrations (Upwork, Baaeed, We Work Remotely, Remotive, Remote OK) were actually built — read [architecture_development_specification.md](architecture_development_specification.md) for the system design and [platform_refactor.md](platform_refactor.md) for why the architecture looks the way it does.
+How to add a new job platform to Looky. This is the checklist-driven guide derived from the current integrations (Upwork, Baaeed, We Work Remotely, Remotive, Remote OK, Himalayas, and Mostaql) — read [architecture_development_specification.md](architecture_development_specification.md) for the system design and [platform_refactor.md](platform_refactor.md) for why the architecture looks the way it does.
 
 ---
 
@@ -98,6 +98,32 @@ Same file layout as Pattern B, but additionally:
 - Set a generous request timeout (actor runs can take minutes — Upwork uses 120s).
 - Tolerate wrapper shapes (`[...]`, `{ data: [...] }`, `{ items: [...] }`).
 - Sort results newest-first and filter by age before returning.
+
+### Pattern D — Public HTML scraper (Mostaql)
+
+Use a dedicated `lib/<platform>/fetcher.ts` when the source has no supported API,
+RSS feed, or third-party provider. Mostaql is the reference implementation:
+
+- Request one fixed, filtered listing URL with a descriptive `User-Agent` and a
+  timeout: `https://mostaql.com/projects?category=development%2Csupport&sort=latest`.
+- Parse the server-rendered HTML listing rows and sort by the source timestamp.
+- Keep only the newest 20 projects from the first page. Do not crawl subsequent
+  pages during the cron check.
+- Extract the stable numeric project ID from the project URL before doing more
+  work.
+- Check those IDs against the platform table before requesting detail pages.
+- Fetch detail HTML only for unseen projects, with a small delay between requests.
+- Prefer structured data such as JSON-LD for full descriptions and metadata, with
+  defensive HTML fallbacks because markup can change.
+- Reject missing IDs, titles, URLs, or dates; accept a listing only when a usable
+  full description is available.
+- Keep the description as plain text for scoring/AI and validate every URL is on
+  the expected host.
+
+Scrapers must remain read-only: no login, CAPTCHA bypass, form submission, or
+authenticated requests. Respect the source's terms and robots guidance, and
+keep request volume bounded so a parser failure cannot create an uncontrolled
+crawl.
 
 **Normalization rules that apply to all patterns:** trim strings, empty-string → `null`, strip HTML entities from descriptions, parse dates defensively (`Invalid Date` → null/fallback), never trust a URL without checking it parses.
 
@@ -206,7 +232,16 @@ Every pipeline follows the same skeleton (copy `runWwrPipeline` for RSS, `runRem
 3. **Freshness cutoff** — `freshestAllowedAtFor("acme")`; skip older items (`counters.staleSkipped += 1`).
 4. **Per-item loop**: dedupe (§6) → skip duplicates → `scoreJob(...)` against the **global** rules → optional platform filter → create the row with `status: belowThreshold ? "IGNORED" : "NEW"` and matching `ignoreReason` (`"low_score"`, `"filter"`, or null) → if above threshold, `processNewJob({ jobId, platform: "acme", budget, counters })`.
 5. **Wrap everything in try/catch** pushing to `errors[{ platform: "acme", source, error }]` — isolation is mandatory.
-6. Update `Feed.lastCheckedAt` (RSS platforms) or the rate-limit timestamp (throttled APIs).
+6. Update `Feed.lastCheckedAt` (RSS platforms), the rate-limit timestamp
+   (throttled APIs), or nothing for a normal public HTML scrape such as Mostaql.
+
+For Mostaql specifically, the per-item order is:
+
+```text
+fetch first filtered page → extract newest 20 summaries → freshness gate
+→ ID dedupe → fetch unseen detail page → normalize full fields
+→ keyword score → store → shared AI/Telegram pipeline
+```
 
 `processNewJob` already handles the shared AI budget and notification flow — don't reimplement it.
 
@@ -234,7 +269,7 @@ These are all the files with a `PlatformSlug` switch that must learn the new slu
 ## 10. Seed defaults + env vars
 
 - **`prisma/seed.ts`** — register the RSS feed (Pattern A) and/or set threshold defaults in the Settings `create` block. Follow the existing console.log summary style.
-- **`.env.example`** — document every new variable with a comment explaining *why* (quota sizes, defaults). Current examples: `UPWORK_MAX_AGE_HOURS`, `ACME_MAX_AGE_HOURS`, any API keys. On Vercel, mirror them in Project Settings → Environment Variables.
+- **`.env.example`** — document every new variable with a comment explaining *why* (quota sizes, defaults). Current examples include `UPWORK_MAX_AGE_HOURS`, `MOSTAQL_MAX_AGE_HOURS`, and API keys. On Vercel, mirror them in Project Settings → Environment Variables.
 - Secrets stay env-only (keys are never returned by the settings API — only `*Configured` booleans).
 
 ---
@@ -265,7 +300,7 @@ Run through all of it before calling the integration done:
 - [ ] Manual cron fire: `POST /api/cron/check` with the bearer secret. Confirm in the response JSON: `platformsProcessed` includes your platform, `jobsCreated > 0`, `errors[]` is empty (or contains your expected config-guard message).
 - [ ] Dedup: fire the cron twice — second run should report `jobsDuplicated` for the same listings, not recreate them.
 - [ ] Stale gating: confirm nothing older than the ceiling landed in the table.
-- [ ] AI + notify end-to-end: a high-scoring job reaches `READY`, appears in the right tab, opens at `/jobs/acme/:id`, and pings Telegram when above `acmeTelegramThreshold`.
+- [ ] AI + notify end-to-end: a high-scoring job reaches `READY`, appears in the right tab, opens at `/jobs/<platform>/:id`, and pings Telegram when above that platform's Telegram threshold.
 - [ ] Failure isolation: break your source temporarily (bad URL/expired key) and verify the other three platforms still process.
 - [ ] Update the platforms registry below and, if docs drift, note it in `platform_refactor.md`.
 
@@ -273,7 +308,10 @@ Run through all of it before calling the integration done:
 
 ## 13. Appendix — Integrated platforms registry
 
-The six platforms as actually implemented. Keep this table current whenever a platform is added or its constraints change.
+The original registry below documents the first five integrations. The current
+Himalayas and Mostaql entries are listed in the addendum immediately after it;
+keep both sections current whenever a platform is added or its constraints
+change.
 
 | | **Upwork** | **Baaeed** | **We Work Remotely** | **Remotive** | **Remote OK** |
 | --- | --- | --- | --- | --- | --- |
@@ -297,5 +335,24 @@ The six platforms as actually implemented. Keep this table current whenever a pl
 | Thresholds (defaults) | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 | 30 / 70 |
 
 Himalayas uses `GET https://himalayas.app/jobs/api?limit=20`, `guid` as its stable ID, a seven-day freshness ceiling (`HIMALAYAS_MAX_AGE_HOURS`), and stores salary, category, location/timezone restrictions, expiry, and application link metadata. Its source attribution is preserved by linking the original Himalayas application URL.
+
+Mostaql uses the public filtered HTML listing `https://mostaql.com/projects?category=development%2Csupport&sort=latest`, keeps only the newest 20 projects from the first page, and fetches detail pages only for unseen projects. The numeric project URL ID is the stable external ID; the default freshness ceiling is 24 hours (`MOSTAQL_MAX_AGE_HOURS`).
+
+### Current platform addendum
+
+| | **Himalayas** | **Mostaql** |
+| --- | --- | --- |
+| Slug | `himalayas` | `mostaql` |
+| Source type | Public REST-style JSON endpoint | Public HTML scraper |
+| Endpoint | `GET https://himalayas.app/jobs/api?limit=20` | `https://mostaql.com/projects?category=development%2Csupport&sort=latest` |
+| Fetcher | `lib/himalayas/fetcher.ts` | `lib/mostaql/fetcher.ts` |
+| Constraints | First page limited to 20; no documented auth requirement | No API/RSS/provider; first filtered page only, newest 20 retained; unseen projects require detail-page requests |
+| Stable external ID | `guid` | Numeric ID in `/project/<id>-...` URL |
+| Dedup strategy | External ID, then title/date/company fallback | External ID, then title/date/company fallback |
+| Freshness ceiling | 7 days (`HIMALAYAS_MAX_AGE_HOURS`) | 24 hours (`MOSTAQL_MAX_AGE_HOURS`) |
+| Platform-specific fields | Salary, employment type, categories, location/timezone restrictions, expiry, application link | Owner, budget, delivery days, skills, category, bid count, project status |
+| AI prompt enrichment | Company, employment, location, categories, salary, expiry | Owner, budget, delivery days, skills, category, bid count |
+| Table | `himalayas_jobs` (`HimalayasJob`) | `mostaql_jobs` (`MostaqlJob`) |
+| Thresholds (defaults) | 30 / 70 | 30 / 70 |
 
 Shared across all platforms: global `ScoringRule` keyword weights, shared `AiBudget` (`maxJobsPerCheck`, default 10 per cron run), shared Telegram bot, per-platform keyword/Telegram thresholds, notification backfill sweep, retention archiving, and unified `JobStatus` lifecycle (NEW → PROCESSING → READY/AI_FAILED → APPLIED/IGNORED/ARCHIVED).

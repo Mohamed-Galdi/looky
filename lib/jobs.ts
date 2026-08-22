@@ -8,6 +8,7 @@ import type {
   RemotiveJob,
   RemoteOkJob,
   HimalayasJob,
+  MostaqlJob,
 } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
 import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
@@ -21,7 +22,7 @@ import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 // shared shape; these helpers pick the right model so the AI pipeline, notify,
 // stats, archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob | HimalayasJob;
+export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob | HimalayasJob | MostaqlJob;
 
 export function jobUrl(job: AnyJob): string {
   return "upworkUrl" in job ? job.upworkUrl : job.url;
@@ -52,6 +53,7 @@ export async function findJob(
     return prisma.remoteOkJob.findUnique({ where: { id } });
   }
   if (platform === "himalayas") return prisma.himalayasJob.findUnique({ where: { id } });
+  if (platform === "mostaql") return prisma.mostaqlJob.findUnique({ where: { id } });
   return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
@@ -73,6 +75,7 @@ export async function updateJob(
     return prisma.remoteOkJob.update({ where: { id }, data });
   }
   if (platform === "himalayas") return prisma.himalayasJob.update({ where: { id }, data: data as Prisma.HimalayasJobUpdateInput });
+  if (platform === "mostaql") return prisma.mostaqlJob.update({ where: { id }, data: data as Prisma.MostaqlJobUpdateInput });
   return prisma.baaeedJob.update({ where: { id }, data });
 }
 
@@ -93,6 +96,7 @@ export async function countJobs(
     return prisma.remoteOkJob.count({ where: where as Prisma.RemoteOkJobWhereInput });
   }
   if (platform === "himalayas") return prisma.himalayasJob.count({ where: where as Prisma.HimalayasJobWhereInput });
+  if (platform === "mostaql") return prisma.mostaqlJob.count({ where: where as Prisma.MostaqlJobWhereInput });
   return prisma.baaeedJob.count({ where });
 }
 
@@ -209,6 +213,15 @@ export async function listJobs(params: ListJobsParams) {
     return { jobs, total };
   }
 
+  if (platform === "mostaql") {
+    const mostaqlWhere = where as Prisma.MostaqlJobWhereInput;
+    const [total, jobs] = await Promise.all([
+      prisma.mostaqlJob.count({ where: mostaqlWhere }),
+      prisma.mostaqlJob.findMany({ where: mostaqlWhere, orderBy: [{ publishedAt: "desc" }, { lastSeenAt: "desc" }], skip: (page - 1) * pageSize, take: pageSize }),
+    ]);
+    return { jobs, total };
+  }
+
   const [total, jobs] = await Promise.all([
     prisma.baaeedJob.count({ where }),
     prisma.baaeedJob.findMany({
@@ -265,5 +278,11 @@ function formatJobMeta(job: AnyJob): string | null {
     return parts.length > 0 ? parts.join(" · ") : null;
   }
   if ("companyName" in job) return job.companyName ?? null;
+  if ("budgetMin" in job) {
+    const parts: string[] = [];
+    if (job.company) parts.push(job.company);
+    if (job.budgetMin !== null || job.budgetMax !== null) parts.push(`$${job.budgetMin ?? job.budgetMax}–$${job.budgetMax ?? job.budgetMin}`);
+    return parts.length ? parts.join(" · ") : null;
+  }
   return job.company ?? null;
 }

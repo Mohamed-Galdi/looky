@@ -10,6 +10,7 @@ const DEFAULTS: Record<PlatformSlug, number> = {
   remotive: 24 * 7,
   remoteok: 24 * 7,
   himalayas: 24 * 7,
+  mostaql: 24,
 };
 
 const ENV_KEYS: Record<PlatformSlug, string> = {
@@ -19,6 +20,7 @@ const ENV_KEYS: Record<PlatformSlug, string> = {
   remotive: "REMOTIVE_MAX_AGE_HOURS",
   remoteok: "REMOTEOK_MAX_AGE_HOURS",
   himalayas: "HIMALAYAS_MAX_AGE_HOURS",
+  mostaql: "MOSTAQL_MAX_AGE_HOURS",
 };
 
 export function maxAgeHoursFor(platform: PlatformSlug): number {

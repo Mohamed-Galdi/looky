@@ -37,7 +37,9 @@ export async function maybeNotifyJob(
             ? await prisma.remoteOkJob.findUnique({ where: { id: jobId } })
             : platform === "himalayas"
               ? await prisma.himalayasJob.findUnique({ where: { id: jobId } })
-            : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+              : platform === "mostaql"
+                ? await prisma.mostaqlJob.findUnique({ where: { id: jobId } })
+                : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
   if (!found || found.aiScore === null || found.notified) {
     return { sent: false, skipped: true, error: null };
@@ -78,7 +80,9 @@ export async function maybeNotifyJob(
               })
               : platform === "himalayas"
                 ? await prisma.himalayasJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
-            : await prisma.baaeedJob.updateMany({
+                : platform === "mostaql"
+                  ? await prisma.mostaqlJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
+                  : await prisma.baaeedJob.updateMany({
                 where: { id: jobId, notified: false },
                 data: { notified: true },
               });
@@ -140,6 +144,8 @@ export async function maybeNotifyJob(
       });
     } else if (platform === "himalayas") {
       await prisma.himalayasJob.updateMany({ where: { id: jobId, notified: true }, data: { notified: false } });
+    } else if (platform === "mostaql") {
+      await prisma.mostaqlJob.updateMany({ where: { id: jobId, notified: true }, data: { notified: false } });
     } else {
       await prisma.baaeedJob.updateMany({
         where: { id: jobId, notified: true },

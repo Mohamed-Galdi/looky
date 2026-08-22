@@ -11,6 +11,7 @@ import {
   matchExistingRemotiveJob,
   matchExistingRemoteOkJob,
   matchExistingHimalayasJob,
+  matchExistingMostaqlJob,
 } from "@/lib/platforms/dedupe";
 import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
@@ -24,6 +25,7 @@ import { freshestAllowedAtFor, maxAgeHoursFor } from "@/lib/platforms/freshness"
 import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
 import { fetchRemoteOkJobs } from "@/lib/remoteok/fetcher";
 import { fetchHimalayasJobs } from "@/lib/himalayas/fetcher";
+import { fetchMostaqlJob, fetchMostaqlSummaries } from "@/lib/mostaql/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
 import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
@@ -132,6 +134,8 @@ export async function POST(request: NextRequest) {
 
   await runHimalayasPipeline({ rules: allRules, settings, budget, counters, errors });
 
+  await runMostaqlPipeline({ rules: allRules, settings, budget, counters, errors });
+
   await runUpworkPipeline({
     rules: allRules,
     settings,
@@ -176,6 +180,7 @@ async function backfillNotifications(
       remotive: telegramThresholdFor(settings, "remotive"),
       remoteok: telegramThresholdFor(settings, "remoteok"),
       himalayas: telegramThresholdFor(settings, "himalayas"),
+      mostaql: telegramThresholdFor(settings, "mostaql"),
     };
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
@@ -186,6 +191,7 @@ async function backfillNotifications(
       remotiveBacklog,
       remoteokBacklog,
       himalayasBacklog,
+      mostaqlBacklog,
     ] = await Promise.all([
       prisma.upworkJob.findMany({
         where: {
@@ -238,6 +244,7 @@ async function backfillNotifications(
         select: { id: true },
       }),
       prisma.himalayasJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.himalayas } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
+      prisma.mostaqlJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.mostaql } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
     ]);
 
     for (const { id } of upworkBacklog) {
@@ -267,6 +274,11 @@ async function backfillNotifications(
     }
     for (const { id } of himalayasBacklog) {
       const notify = await maybeNotifyJob(id, "himalayas");
+      if (notify.sent) counters.backfilled += 1;
+      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
+    }
+    for (const { id } of mostaqlBacklog) {
+      const notify = await maybeNotifyJob(id, "mostaql");
       if (notify.sent) counters.backfilled += 1;
       else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
     }
@@ -713,6 +725,70 @@ async function runHimalayasPipeline(opts: {
   } catch (error) {
     opts.errors.push({ platform: "himalayas", source: "himalayas-api", error: error instanceof Error ? error.message : String(error) });
     console.error("[cron/check] himalayas pipeline failed:", error);
+  }
+}
+
+// Mostaql pipeline — scrape the filtered first page, retain only the newest 20
+// projects, and fetch full detail pages only for unseen project IDs.
+async function runMostaqlPipeline(opts: {
+  rules: ScoringRule[];
+  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
+  budget: AiBudget;
+  counters: RunCounters;
+  errors: RunError[];
+}) {
+  opts.counters.platformsProcessed += 1;
+  try {
+    const summaries = await fetchMostaqlSummaries();
+    const keywordThreshold = keywordThresholdFor(opts.settings, "mostaql");
+    const minPublishedAt = freshestAllowedAtFor("mostaql");
+
+    for (const summary of summaries) {
+      if (summary.publishedAt.getTime() < minPublishedAt.getTime()) {
+        opts.counters.staleSkipped += 1;
+        continue;
+      }
+
+      const existing = await matchExistingMostaqlJob(summary);
+      if (existing) {
+        opts.counters.duplicated += 1;
+        continue;
+      }
+
+      const item = await fetchMostaqlJob(summary);
+      const keywordScore = scoreJob({ title: item.title, description: item.description }, opts.rules);
+      const belowThreshold = keywordScore < keywordThreshold;
+      const job = await prisma.mostaqlJob.create({ data: {
+        externalId: item.externalId,
+        title: item.title,
+        titleNormalized: normalizeTitle(item.title),
+        company: item.company,
+        url: item.url,
+        description: item.description,
+        descriptionHtml: item.descriptionHtml,
+        budgetMin: item.budgetMin,
+        budgetMax: item.budgetMax,
+        deliveryDays: item.deliveryDays,
+        skills: item.skills as Prisma.InputJsonValue,
+        category: item.category,
+        bidCount: item.bidCount,
+        sourceStatus: item.status,
+        publishedAt: item.publishedAt,
+        keywordScore,
+        status: belowThreshold ? "IGNORED" : "NEW",
+        ignoreReason: belowThreshold ? "low_score" : null,
+      } });
+      opts.counters.created += 1;
+
+      if (belowThreshold) {
+        opts.counters.ignored += 1;
+        continue;
+      }
+      await processNewJob({ jobId: job.id, platform: "mostaql", budget: opts.budget, counters: opts.counters });
+    }
+  } catch (error) {
+    opts.errors.push({ platform: "mostaql", source: "mostaql-scraper", error: error instanceof Error ? error.message : String(error) });
+    console.error("[cron/check] mostaql pipeline failed:", error);
   }
 }
 

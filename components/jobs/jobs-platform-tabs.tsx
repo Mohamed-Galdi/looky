@@ -8,6 +8,7 @@ import type { PlatformSlug } from "@/lib/platforms/types";
 const PLATFORMS: Array<{ slug: PlatformSlug; label: string }> = [
   { slug: "upwork", label: "Upwork" },
   { slug: "baaeed", label: "Baaeed" },
+  { slug: "mostaql", label: "Mostaql" },
   { slug: "wwr", label: "We Work Remotely" },
   { slug: "remotive", label: "Remotive" },
   { slug: "remoteok", label: "Remote OK" },

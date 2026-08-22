@@ -29,6 +29,8 @@ const settingsPatchSchema = z.object({
   remoteokTelegramThreshold: z.number().int().min(0).max(100).optional(),
   himalayasKeywordThreshold: z.number().int().min(0).max(1000).optional(),
   himalayasTelegramThreshold: z.number().int().min(0).max(100).optional(),
+  mostaqlKeywordThreshold: z.number().int().min(0).max(1000).optional(),
+  mostaqlTelegramThreshold: z.number().int().min(0).max(100).optional(),
   upworkFilters: z.record(z.string(), z.unknown()).optional(),
   telegramBotToken: z.string().trim().nullable().optional(),
   telegramChatId: z.string().trim().nullable().optional(),
@@ -68,6 +70,8 @@ function normalizePatch(input: PatchInput): Record<string, unknown> {
     "remoteokTelegramThreshold",
     "himalayasKeywordThreshold",
     "himalayasTelegramThreshold",
+    "mostaqlKeywordThreshold",
+    "mostaqlTelegramThreshold",
   ] as const) {
     if (input[key] !== undefined) data[key] = input[key];
   }
@@ -109,6 +113,8 @@ function sanitize(settings: Settings | null) {
     remoteokTelegramThreshold: settings.remoteokTelegramThreshold,
     himalayasKeywordThreshold: settings.himalayasKeywordThreshold,
     himalayasTelegramThreshold: settings.himalayasTelegramThreshold,
+    mostaqlKeywordThreshold: settings.mostaqlKeywordThreshold,
+    mostaqlTelegramThreshold: settings.mostaqlTelegramThreshold,
     upworkFilters: settings.upworkFilters,
     timezone: settings.timezone,
     maxJobsPerCheck: settings.maxJobsPerCheck,

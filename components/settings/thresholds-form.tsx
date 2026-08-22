@@ -19,6 +19,8 @@ export interface ThresholdsData {
   remoteokTelegramThreshold: number;
   himalayasKeywordThreshold: number;
   himalayasTelegramThreshold: number;
+  mostaqlKeywordThreshold: number;
+  mostaqlTelegramThreshold: number;
 }
 
 interface ThresholdsFormProps {
@@ -107,6 +109,12 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
               Minimum AI score before a Telegram message is sent.
             </p>
           </div>
+        </section>
+
+        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
+          <div><h2 className="text-lg font-semibold">Mostaql</h2><p className="text-sm text-muted-foreground">Gates for Mostaql listings — public HTML scraper.</p></div>
+          <div className="grid gap-1.5"><Label htmlFor="threshold-mostaql-keyword">Keyword threshold</Label><Input id="threshold-mostaql-keyword" type="number" min="0" max="1000" value={form.mostaqlKeywordThreshold} onChange={(e) => update("mostaqlKeywordThreshold", Number(e.target.value) || 0)} className="max-w-32 tabular-nums" /><p className="text-xs text-muted-foreground">Minimum keyword score before a job reaches the AI scan.</p></div>
+          <div className="grid gap-1.5"><Label htmlFor="threshold-mostaql-notify">Notification threshold</Label><Input id="threshold-mostaql-notify" type="number" min="0" max="100" value={form.mostaqlTelegramThreshold} onChange={(e) => update("mostaqlTelegramThreshold", Number(e.target.value) || 0)} className="max-w-32 tabular-nums" /><p className="text-xs text-muted-foreground">Minimum AI score before a Telegram message is sent.</p></div>
         </section>
 
         <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">

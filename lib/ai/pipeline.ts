@@ -43,7 +43,7 @@ export async function loadAiContext(): Promise<AiContext> {
 
   // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
   // platform, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied] = await Promise.all([
+  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied, mostaqlApplied] = await Promise.all([
     prisma.upworkJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -75,6 +75,7 @@ export async function loadAiContext(): Promise<AiContext> {
       select: { proposal: true, appliedAt: true },
     }),
     prisma.himalayasJob.findMany({ where: { status: "APPLIED", proposal: { not: null } }, orderBy: { appliedAt: "desc" }, take: 5, select: { proposal: true, appliedAt: true } }),
+    prisma.mostaqlJob.findMany({ where: { status: "APPLIED", proposal: { not: null } }, orderBy: { appliedAt: "desc" }, take: 5, select: { proposal: true, appliedAt: true } }),
   ]);
 
   const recentProposals = [
@@ -84,6 +85,7 @@ export async function loadAiContext(): Promise<AiContext> {
     ...remotiveApplied,
     ...remoteokApplied,
     ...himalayasApplied,
+    ...mostaqlApplied,
   ]
     .filter((job) => job.proposal && job.appliedAt)
     .sort((a, b) => (b.appliedAt!.getTime() - a.appliedAt!.getTime()))
@@ -330,6 +332,22 @@ interface HimalayasPromptContext {
   salaryPeriod: string | null; currency: string | null; expiresAt: Date | null;
 }
 
+interface MostaqlPromptContext {
+  company: string | null; budgetMin: number | null; budgetMax: number | null;
+  deliveryDays: number | null; skills: unknown; category: string | null; bidCount: number | null;
+}
+
+function formatMostaqlContext(job: MostaqlPromptContext): string {
+  const parts: string[] = [];
+  if (job.company) parts.push(`Project owner: ${job.company}`);
+  if (job.category) parts.push(`Category: ${job.category}`);
+  if (Array.isArray(job.skills) && job.skills.length) parts.push(`Skills: ${job.skills.join(", ")}`);
+  if (job.budgetMin !== null || job.budgetMax !== null) parts.push(`Budget: $${job.budgetMin ?? job.budgetMax}–$${job.budgetMax ?? job.budgetMin}`);
+  if (job.deliveryDays !== null) parts.push(`Delivery period: ${job.deliveryDays} days`);
+  if (job.bidCount !== null) parts.push(`Current bids: ${job.bidCount}`);
+  return parts.join("\n");
+}
+
 function formatHimalayasContext(job: HimalayasPromptContext): string {
   const parts: string[] = [];
   if (job.companyName) parts.push(`Company: ${job.companyName}`);
@@ -434,6 +452,12 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
     const job = await prisma.himalayasJob.findUnique({ where: { id: jobId } });
     if (!job) return null;
     return { title: job.title, platform: "himalayas", company: job.companyName, description: job.description, keywordScore: job.keywordScore, platformContext: formatHimalayasContext(job) };
+  }
+
+  if (platform === "mostaql") {
+    const job = await prisma.mostaqlJob.findUnique({ where: { id: jobId } });
+    if (!job) return null;
+    return { title: job.title, platform: "mostaql", company: job.company, description: job.description, keywordScore: job.keywordScore, platformContext: formatMostaqlContext(job) };
   }
 
   const job = await prisma.baaeedJob.findUnique({ where: { id: jobId } });

@@ -2,9 +2,9 @@
 // fetch → normalize → filter → score → store pipeline. The shared core (AI,
 // Telegram, stats) keys off the `PlatformSlug` discriminator.
 
-export type PlatformSlug = "upwork" | "baaeed" | "wwr" | "remotive" | "remoteok" | "himalayas";
+export type PlatformSlug = "upwork" | "baaeed" | "wwr" | "remotive" | "remoteok" | "himalayas" | "mostaql";
 
-export const PLATFORMS: PlatformSlug[] = ["upwork", "baaeed", "wwr", "remotive", "remoteok", "himalayas"];
+export const PLATFORMS: PlatformSlug[] = ["upwork", "baaeed", "wwr", "remotive", "remoteok", "himalayas", "mostaql"];
 
 export function isPlatformSlug(value: string | undefined | null): value is PlatformSlug {
   return (
@@ -14,6 +14,7 @@ export function isPlatformSlug(value: string | undefined | null): value is Platf
     value === "remotive" ||
     value === "remoteok" ||
     value === "himalayas"
+    || value === "mostaql"
   );
 }
 
@@ -86,6 +87,8 @@ export interface ThresholdsLike {
   remoteokTelegramThreshold?: number | null;
   himalayasKeywordThreshold?: number | null;
   himalayasTelegramThreshold?: number | null;
+  mostaqlKeywordThreshold?: number | null;
+  mostaqlTelegramThreshold?: number | null;
 }
 
 export function keywordThresholdFor(settings: ThresholdsLike | null, platform: PlatformSlug): number {
@@ -103,6 +106,9 @@ export function keywordThresholdFor(settings: ThresholdsLike | null, platform: P
   }
   if (platform === "himalayas") {
     return settings?.himalayasKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
+  }
+  if (platform === "mostaql") {
+    return settings?.mostaqlKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
   }
   return settings?.baaeedKeywordThreshold ?? DEFAULT_KEYWORD_THRESHOLD;
 }
@@ -122,6 +128,9 @@ export function telegramThresholdFor(settings: ThresholdsLike | null, platform: 
   }
   if (platform === "himalayas") {
     return settings?.himalayasTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
+  }
+  if (platform === "mostaql") {
+    return settings?.mostaqlTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
   }
   return settings?.baaeedTelegramThreshold ?? DEFAULT_TELEGRAM_THRESHOLD;
 }

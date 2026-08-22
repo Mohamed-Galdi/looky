@@ -172,6 +172,30 @@ export interface HimalayasItemLike {
   publishedAt: Date;
 }
 
+export interface MostaqlItemLike {
+  externalId: string;
+  title: string;
+  company?: string | null;
+  publishedAt: Date;
+}
+
+export async function matchExistingMostaqlJob(item: MostaqlItemLike): Promise<{ id: string } | null> {
+  const existing = await prisma.mostaqlJob.findUnique({ where: { externalId: item.externalId } });
+  if (existing) {
+    await prisma.mostaqlJob.update({ where: { id: existing.id }, data: { lastSeenAt: new Date() } });
+    return existing;
+  }
+  const fallback = await prisma.mostaqlJob.findFirst({
+    where: { titleNormalized: normalizeTitle(item.title), publishedAt: item.publishedAt },
+  });
+  if (!fallback) return null;
+  const company = item.company?.trim().toLowerCase();
+  const existingCompany = fallback.company?.trim().toLowerCase();
+  if (company && existingCompany && company !== existingCompany) return null;
+  await prisma.mostaqlJob.update({ where: { id: fallback.id }, data: { lastSeenAt: new Date() } });
+  return fallback;
+}
+
 export async function matchExistingHimalayasJob(item: HimalayasItemLike): Promise<{ id: string } | null> {
   const existing = await prisma.himalayasJob.findUnique({ where: { externalId: item.externalId } });
   if (existing) {

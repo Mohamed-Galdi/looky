@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob, HimalayasJob } from "@prisma/client";
+import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob, HimalayasJob, MostaqlJob } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
@@ -51,6 +51,8 @@ export default async function JobDetailPage({
       await prisma.remoteOkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else if (platform === "himalayas") {
       await prisma.himalayasJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
+    } else if (platform === "mostaql") {
+      await prisma.mostaqlJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else {
       await prisma.baaeedJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     }
@@ -228,6 +230,27 @@ export default async function JobDetailPage({
         </section>;
       })()}
 
+      {platform === "mostaql" && (() => {
+        const m = job as MostaqlJob;
+        const budget = m.budgetMin !== null || m.budgetMax !== null
+          ? `$${m.budgetMin ?? m.budgetMax}–$${m.budgetMax ?? m.budgetMin}`
+          : "—";
+        return <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Detail label="Budget" value={budget} />
+          <Detail label="Delivery" value={m.deliveryDays !== null ? `${m.deliveryDays} days` : "—"} />
+          <Detail label="Category" value={m.category ?? "—"} />
+          <Detail label="Bids" value={m.bidCount !== null ? String(m.bidCount) : "—"} />
+          {Array.isArray(m.skills) && m.skills.length > 0 && (
+            <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+              <p className="text-xs font-medium text-muted-foreground">Skills</p>
+              <div className="flex flex-wrap gap-1.5">
+                {m.skills.map((skill: unknown, index: number) => <Badge key={index} variant="secondary">{String(skill)}</Badge>)}
+              </div>
+            </div>
+          )}
+        </section>;
+      })()}
+
       {isProcessing && (
         <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
           AI scoring is in progress — refresh shortly.
@@ -339,6 +362,7 @@ function platformLabel(platform: PlatformSlug): string {
   if (platform === "remotive") return "Remotive";
   if (platform === "remoteok") return "Remote OK";
   if (platform === "himalayas") return "Himalayas";
+  if (platform === "mostaql") return "Mostaql";
   return "Baaeed";
 }
 
