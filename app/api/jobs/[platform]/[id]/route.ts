@@ -44,10 +44,8 @@ export async function PATCH(
 
   try {
     const job =
-      platform === "upwork"
-        ? await prisma.upworkJob.update({ where: { id }, data })
-        : platform === "wwr"
-          ? await prisma.wwrJob.update({ where: { id }, data })
+      platform === "wwr"
+        ? await prisma.wwrJob.update({ where: { id }, data })
           : platform === "remotive"
             ? await prisma.remotiveJob.update({ where: { id }, data })
             : platform === "remoteok"

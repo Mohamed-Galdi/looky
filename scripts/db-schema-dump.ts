@@ -9,7 +9,7 @@ async function main() {
   const q = (sql: string) => prisma.$queryRawUnsafe(sql);
   const rows = (result: unknown) => (Array.isArray(result) ? result : []) as Record<string, unknown>[];
 
-  for (const t of ["upwork_jobs", "baaeed_jobs", "AiRun", "Settings", "ScoringRule", "Feed", "Profile"]) {
+  for (const t of ["baaeed_jobs", "AiRun", "Settings", "ScoringRule", "Feed", "Profile"]) {
     const cols = await q(
       `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = '${t}' AND table_schema='public' ORDER BY ordinal_position`
     );

@@ -17,8 +17,8 @@ export default async function JobsPage({
   searchParams: Promise<{ platform?: string; dateFilter?: string }>;
 }) {
   const params = await searchParams;
-  const raw = params.platform?.toLowerCase() ?? "upwork";
-  const platform: PlatformSlug = isPlatformSlug(raw) ? raw : "upwork";
+  const raw = params.platform?.toLowerCase() ?? "baaeed";
+  const platform: PlatformSlug = isPlatformSlug(raw) ? raw : "baaeed";
   const dateFilter = params.dateFilter === "all" ? "all" : "today";
 
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });

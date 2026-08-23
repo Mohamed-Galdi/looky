@@ -26,8 +26,7 @@ export async function runRetentionArchive(): Promise<{
     lastSeenAt: { lt: cutoff },
   };
 
-  const [upwork, baaeed, wwr, remotive, remoteok, himalayas, mostaql] = await Promise.all([
-    prisma.upworkJob.updateMany({ where, data: { status: JobStatus.ARCHIVED } }),
+  const [baaeed, wwr, remotive, remoteok, himalayas, mostaql] = await Promise.all([
     prisma.baaeedJob.updateMany({ where, data: { status: JobStatus.ARCHIVED } }),
     prisma.wwrJob.updateMany({ where, data: { status: JobStatus.ARCHIVED } }),
     prisma.remotiveJob.updateMany({ where, data: { status: JobStatus.ARCHIVED } }),
@@ -39,6 +38,6 @@ export async function runRetentionArchive(): Promise<{
   return {
     retentionDays,
     archived:
-      upwork.count + baaeed.count + wwr.count + remotive.count + remoteok.count + himalayas.count + mostaql.count,
+      baaeed.count + wwr.count + remotive.count + remoteok.count + himalayas.count + mostaql.count,
   };
 }

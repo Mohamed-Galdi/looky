@@ -27,19 +27,17 @@ export async function maybeNotifyJob(
   const threshold = telegramThresholdFor(settings, platform);
 
   const found =
-    platform === "upwork"
-      ? await prisma.upworkJob.findUnique({ where: { id: jobId } })
-      : platform === "wwr"
-        ? await prisma.wwrJob.findUnique({ where: { id: jobId } })
-        : platform === "remotive"
-          ? await prisma.remotiveJob.findUnique({ where: { id: jobId } })
-          : platform === "remoteok"
-            ? await prisma.remoteOkJob.findUnique({ where: { id: jobId } })
-            : platform === "himalayas"
-              ? await prisma.himalayasJob.findUnique({ where: { id: jobId } })
-              : platform === "mostaql"
-                ? await prisma.mostaqlJob.findUnique({ where: { id: jobId } })
-                : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
+    platform === "wwr"
+      ? await prisma.wwrJob.findUnique({ where: { id: jobId } })
+      : platform === "remotive"
+        ? await prisma.remotiveJob.findUnique({ where: { id: jobId } })
+        : platform === "remoteok"
+          ? await prisma.remoteOkJob.findUnique({ where: { id: jobId } })
+          : platform === "himalayas"
+            ? await prisma.himalayasJob.findUnique({ where: { id: jobId } })
+            : platform === "mostaql"
+              ? await prisma.mostaqlJob.findUnique({ where: { id: jobId } })
+              : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
   if (!found || found.aiScore === null || found.notified) {
     return { sent: false, skipped: true, error: null };
@@ -58,34 +56,29 @@ export async function maybeNotifyJob(
 
   // Atomically claim the notification so a concurrent check can't double-send.
   const claim =
-    platform === "upwork"
-      ? await prisma.upworkJob.updateMany({
+    platform === "wwr"
+      ? await prisma.wwrJob.updateMany({
           where: { id: jobId, notified: false },
           data: { notified: true },
         })
-      : platform === "wwr"
-        ? await prisma.wwrJob.updateMany({
+      : platform === "remotive"
+        ? await prisma.remotiveJob.updateMany({
             where: { id: jobId, notified: false },
             data: { notified: true },
           })
-        : platform === "remotive"
-          ? await prisma.remotiveJob.updateMany({
+          : platform === "remoteok"
+            ? await prisma.remoteOkJob.updateMany({
               where: { id: jobId, notified: false },
               data: { notified: true },
             })
-            : platform === "remoteok"
-              ? await prisma.remoteOkJob.updateMany({
-                where: { id: jobId, notified: false },
-                data: { notified: true },
-              })
-              : platform === "himalayas"
-                ? await prisma.himalayasJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
-                : platform === "mostaql"
-                  ? await prisma.mostaqlJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
-                  : await prisma.baaeedJob.updateMany({
-                where: { id: jobId, notified: false },
-                data: { notified: true },
-              });
+            : platform === "himalayas"
+              ? await prisma.himalayasJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
+              : platform === "mostaql"
+                ? await prisma.mostaqlJob.updateMany({ where: { id: jobId, notified: false }, data: { notified: true } })
+                : await prisma.baaeedJob.updateMany({
+              where: { id: jobId, notified: false },
+              data: { notified: true },
+            });
   if (claim.count === 0) {
     return { sent: false, skipped: true, error: null };
   }
@@ -93,12 +86,9 @@ export async function maybeNotifyJob(
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "http://localhost:3000";
 
-  const isUpwork = "upworkUrl" in found;
-  const postedAt = isUpwork ? found.postedAt : found.publishedAt;
-  const detectedAt = isUpwork
-    ? (found.receivedAt ?? found.firstSeenAt)
-    : found.firstSeenAt;
-  const company = "companyName" in found ? found.companyName : isUpwork ? null : found.company;
+  const postedAt = found.publishedAt;
+  const detectedAt = found.firstSeenAt;
+  const company = "companyName" in found ? found.companyName : found.company;
 
   try {
     await sendTelegramMessage(
@@ -107,7 +97,7 @@ export async function maybeNotifyJob(
           id: found.id,
           title: found.title,
           company,
-          url: isUpwork ? found.upworkUrl : found.url,
+          url: found.url,
           aiScore: found.aiScore,
           summary: found.summary,
           postedAt,
@@ -122,12 +112,7 @@ export async function maybeNotifyJob(
     return { sent: true, skipped: false, error: null };
   } catch (error) {
     // Send failed — release the claim so a later check retries.
-    if (platform === "upwork") {
-      await prisma.upworkJob.updateMany({
-        where: { id: jobId, notified: true },
-        data: { notified: false },
-      });
-    } else if (platform === "wwr") {
+    if (platform === "wwr") {
       await prisma.wwrJob.updateMany({
         where: { id: jobId, notified: true },
         data: { notified: false },

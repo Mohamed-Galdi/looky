@@ -61,8 +61,8 @@ function parseDate(value: string | Date | null | undefined): Date | undefined {
 }
 
 // Strip any residual HTML and collapse whitespace so the stored description is
-// prompt-friendly (mirrors Upwork's stripHtml). HTML entities that rss-parser
-// leaves undecoded are also normalized.
+// prompt-friendly. HTML entities that rss-parser leaves undecoded are also
+// normalized.
 function plainText(value: string): string {
   return value
     .replace(/<[^>]*>/g, " ")

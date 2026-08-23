@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Prisma, Profile, Settings } from "@prisma/client";
+import type { JobStatus, Profile, Settings } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
-import { findJob, updateJob } from "@/lib/jobs";
+import { findJob, updateJob, type JobUpdateData } from "@/lib/jobs";
 import { callOpenRouter, extractJson } from "./client";
 import { aiResponseSchema, type AiResponse } from "./schema";
 import {
@@ -16,7 +16,7 @@ import {
 // move the job to READY (or AI_FAILED). Never throws — the cron route relies on
 // this to keep processing the rest of the batch.
 //
-// Jobs live in two platform tables, so every function takes a PlatformSlug and
+// Jobs live in per-platform tables, so every function takes a PlatformSlug and
 // dispatches through it.
 
 const DEFAULT_MODEL = "openai/gpt-oss-20b:free";
@@ -43,13 +43,7 @@ export async function loadAiContext(): Promise<AiContext> {
 
   // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
   // platform, injected into the system prompt placeholder for a consistent voice.
-  const [upworkApplied, baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied, mostaqlApplied] = await Promise.all([
-    prisma.upworkJob.findMany({
-      where: { status: "APPLIED", proposal: { not: null } },
-      orderBy: { appliedAt: "desc" },
-      take: 5,
-      select: { proposal: true, appliedAt: true },
-    }),
+  const [baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied, mostaqlApplied] = await Promise.all([
     prisma.baaeedJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
       orderBy: { appliedAt: "desc" },
@@ -79,7 +73,6 @@ export async function loadAiContext(): Promise<AiContext> {
   ]);
 
   const recentProposals = [
-    ...upworkApplied,
     ...baaeedApplied,
     ...wwrApplied,
     ...remotiveApplied,
@@ -241,57 +234,9 @@ async function recordAiRun(params: {
   });
 }
 
-// Upwork-specific prompt enrichment: budget, type, skills and client signals
-// plus the Vibeworker scores are appended so the AI can score with full context.
-// These are additional signals — Looky still computes its own final score.
-interface UpworkPromptContext {
-  category: string | null;
-  jobType: string | null;
-  budget: number | null;
-  budgetMax: number | null;
-  experienceLevel: string | null;
-  duration: string | null;
-  connects: number | null;
-  hoursPerWeek: string | null;
-  skills: unknown;
-  clientLocation: string | null;
-  clientPaymentVerified: boolean | null;
-  clientTotalSpent: string | null;
-  clientHireRate: string | null;
-  clientRating: number | null;
-  clientAvgRate: number | null;
-  scores: unknown;
-  postedAt: Date | null;
-}
-
-function formatUpworkContext(job: UpworkPromptContext): string {
-  const parts: string[] = [];
-  if (job.category) parts.push(`Category: ${job.category}`);
-  if (job.jobType) parts.push(`Job type: ${job.jobType}`);
-  if (job.budget !== null || job.budgetMax !== null) {
-    parts.push(`Budget: ${job.budgetMax ?? job.budget}${job.budgetMax !== null && job.budget !== null ? ` (range ${job.budget}–${job.budgetMax})` : ""}`);
-  }
-  if (job.experienceLevel) parts.push(`Experience level: ${job.experienceLevel}`);
-  if (job.duration) parts.push(`Duration: ${job.duration}`);
-  if (job.hoursPerWeek) parts.push(`Hours per week: ${job.hoursPerWeek}`);
-  if (job.connects !== null) parts.push(`Connects: ${job.connects}`);
-  if (Array.isArray(job.skills) && job.skills.length > 0) parts.push(`Skills: ${job.skills.join(", ")}`);
-  if (job.clientLocation) parts.push(`Client location: ${job.clientLocation}`);
-  if (typeof job.clientRating === "number") parts.push(`Client rating: ${job.clientRating}`);
-  if (typeof job.clientAvgRate === "number") parts.push(`Client avg rate: ${job.clientAvgRate}`);
-  if (job.clientTotalSpent) parts.push(`Client total spent: ${job.clientTotalSpent}`);
-  if (job.clientHireRate) parts.push(`Client hire rate: ${job.clientHireRate}`);
-  if (job.clientPaymentVerified !== null) parts.push(`Client payment verified: ${job.clientPaymentVerified}`);
-  if (job.scores && typeof job.scores === "object") {
-    parts.push(`External scores: ${JSON.stringify(job.scores)}`);
-  }
-  return parts.length ? parts.join("\n") : "";
-}
-
 // WWR-specific prompt enrichment: region, country, state, category, type and
-// skills are appended so the AI can score with full context — same philosophy
-// as the Upwork context block. `expiresAt` tells the AI how long the listing
-// stays open.
+// skills are appended so the AI can score with full context. `expiresAt` tells
+// the AI how long the listing stays open.
 interface WwrPromptContext {
   company: string | null;
   region: string | null;
@@ -397,18 +342,6 @@ function formatRemoteOkContext(job: RemoteOkPromptContext): string {
 }
 
 async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<PromptJobLike | null> {
-  if (platform === "upwork") {
-    const job = await prisma.upworkJob.findUnique({ where: { id: jobId } });
-    if (!job) return null;
-    return {
-      title: job.title,
-      platform: "upwork",
-      description: job.description,
-      keywordScore: job.keywordScore,
-      platformContext: formatUpworkContext(job),
-    };
-  }
-
   if (platform === "wwr") {
     const job = await prisma.wwrJob.findUnique({ where: { id: jobId } });
     if (!job) return null;
@@ -513,7 +446,7 @@ export async function processJobWithAi(
     });
   }
 
-  const updateData: Prisma.UpworkJobUpdateInput = {
+  const updateData: JobUpdateData = {
     aiScore: ok && parsed ? parsed.ai_score : null,
     summary: ok && parsed ? parsed.summary : null,
     reasoning: ok && parsed ? parsed.reasoning : null,

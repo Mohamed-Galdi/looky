@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink } from "lucide-react";
-import type { UpworkJob, WwrJob, RemotiveJob, RemoteOkJob, HimalayasJob, MostaqlJob } from "@prisma/client";
+import type { WwrJob, RemotiveJob, RemoteOkJob, HimalayasJob, MostaqlJob } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { findJob, jobPublishedAt, jobUrl } from "@/lib/jobs";
 import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
@@ -41,9 +41,7 @@ export default async function JobDetailPage({
   if (!job) notFound();
 
   if (!job.viewedAt) {
-    if (platform === "upwork") {
-      await prisma.upworkJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
-    } else if (platform === "wwr") {
+    if (platform === "wwr") {
       await prisma.wwrJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
     } else if (platform === "remotive") {
       await prisma.remotiveJob.update({ where: { id }, data: { viewedAt: new Date() } }).catch(() => {});
@@ -102,49 +100,6 @@ export default async function JobDetailPage({
           )}
         </div>
       </div>
-
-      {platform === "upwork" && (() => {
-        const u = job as UpworkJob;
-        return (
-          <section className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Detail label="Job type" value={u.jobType ?? "—"} />
-            <Detail
-              label="Budget"
-              value={
-                typeof u.budget === "number"
-                  ? `$${u.budget}${typeof u.budgetMax === "number" && u.budgetMax > u.budget ? `–$${u.budgetMax}` : ""}`
-                  : "—"
-              }
-            />
-            <Detail label="Experience" value={u.experienceLevel ?? "—"} />
-            <Detail label="Duration" value={u.duration ?? "—"} />
-            <Detail label="Connects" value={u.connects !== null ? String(u.connects) : "—"} />
-            <Detail label="Hours/week" value={u.hoursPerWeek ?? "—"} />
-            <Detail label="Client location" value={u.clientLocation ?? "—"} />
-            <Detail
-              label="Client"
-              value={[
-                u.clientRating !== null ? `★ ${u.clientRating}` : null,
-                u.clientPaymentVerified === true ? "payment verified" : null,
-              ]
-                .filter(Boolean)
-                .join(" · ") || "—"}
-            />
-            {Array.isArray(u.skills) && u.skills.length > 0 && (
-              <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
-                <p className="text-xs font-medium text-muted-foreground">Skills</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {u.skills.map((skill: unknown, index: number) => (
-                    <Badge key={index} variant="secondary">
-                      {String(skill)}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        );
-      })()}
 
       {platform === "wwr" && (() => {
         const w = job as WwrJob;
@@ -357,7 +312,6 @@ function Detail({ label, value }: { label: string; value: string }) {
 }
 
 function platformLabel(platform: PlatformSlug): string {
-  if (platform === "upwork") return "Upwork";
   if (platform === "wwr") return "We Work Remotely";
   if (platform === "remotive") return "Remotive";
   if (platform === "remoteok") return "Remote OK";

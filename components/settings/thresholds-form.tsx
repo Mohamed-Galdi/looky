@@ -7,8 +7,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export interface ThresholdsData {
-  upworkKeywordThreshold: number;
-  upworkTelegramThreshold: number;
   baaeedKeywordThreshold: number;
   baaeedTelegramThreshold: number;
   wwrKeywordThreshold: number;
@@ -72,45 +70,6 @@ export function ThresholdsForm({ initial }: ThresholdsFormProps) {
       )}
 
       <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-        <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
-          <div>
-            <h2 className="text-lg font-semibold">Upwork</h2>
-            <p className="text-sm text-muted-foreground">
-              Gates for Upwork listings — keyword score first, then AI score.
-            </p>
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="threshold-upwork-keyword">Keyword threshold</Label>
-            <Input
-              id="threshold-upwork-keyword"
-              type="number"
-              min="0"
-              max="1000"
-              value={form.upworkKeywordThreshold}
-              onChange={(e) => update("upworkKeywordThreshold", Number(e.target.value) || 0)}
-              className="max-w-32 tabular-nums"
-            />
-            <p className="text-xs text-muted-foreground">
-              Minimum keyword score before a job reaches the AI scan.
-            </p>
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="threshold-upwork-notify">Notification threshold</Label>
-            <Input
-              id="threshold-upwork-notify"
-              type="number"
-              min="0"
-              max="100"
-              value={form.upworkTelegramThreshold}
-              onChange={(e) => update("upworkTelegramThreshold", Number(e.target.value) || 0)}
-              className="max-w-32 tabular-nums"
-            />
-            <p className="text-xs text-muted-foreground">
-              Minimum AI score before a Telegram message is sent.
-            </p>
-          </div>
-        </section>
-
         <section className="flex flex-col gap-4 rounded-xl ring-1 ring-foreground/10 p-4">
           <div><h2 className="text-lg font-semibold">Mostaql</h2><p className="text-sm text-muted-foreground">Gates for Mostaql listings — public HTML scraper.</p></div>
           <div className="grid gap-1.5"><Label htmlFor="threshold-mostaql-keyword">Keyword threshold</Label><Input id="threshold-mostaql-keyword" type="number" min="0" max="1000" value={form.mostaqlKeywordThreshold} onChange={(e) => update("mostaqlKeywordThreshold", Number(e.target.value) || 0)} className="max-w-32 tabular-nums" /><p className="text-xs text-muted-foreground">Minimum keyword score before a job reaches the AI scan.</p></div>

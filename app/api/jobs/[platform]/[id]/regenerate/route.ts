@@ -20,10 +20,8 @@ export async function POST(
   const platformSlug = slug as PlatformSlug;
 
   const job =
-    platformSlug === "upwork"
-      ? await prisma.upworkJob.findUnique({ where: { id } })
-      : platformSlug === "wwr"
-        ? await prisma.wwrJob.findUnique({ where: { id } })
+    platformSlug === "wwr"
+      ? await prisma.wwrJob.findUnique({ where: { id } })
         : platformSlug === "remotive"
           ? await prisma.remotiveJob.findUnique({ where: { id } })
           : platformSlug === "remoteok"
@@ -40,10 +38,8 @@ export async function POST(
   // A regenerated job crossing its platform threshold for the first time also pings.
   const notify = await maybeNotifyJob(id, platformSlug);
   const updated =
-    platformSlug === "upwork"
-      ? await prisma.upworkJob.findUnique({ where: { id } })
-      : platformSlug === "wwr"
-        ? await prisma.wwrJob.findUnique({ where: { id } })
+    platformSlug === "wwr"
+      ? await prisma.wwrJob.findUnique({ where: { id } })
         : platformSlug === "remotive"
           ? await prisma.remotiveJob.findUnique({ where: { id } })
           : platformSlug === "remoteok"

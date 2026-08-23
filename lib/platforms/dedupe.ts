@@ -1,24 +1,10 @@
-// Dedup per platform. Upwork dedupes on the unique external id; Baaeed falls
-// back to (title, publishedAt) because its RSS items carry no guid. WWR always
-// carries a guid (== link), so it dedupes on that, falling back to
-// (titleNormalized, publishedAt) like Baaeed when the guid is missing.
+// Dedup per platform. Baaeed falls back to (title, publishedAt) because its
+// RSS items carry no guid. WWR always carries a guid (== link), so it dedupes
+// on that, falling back to (titleNormalized, publishedAt) like Baaeed when the
+// guid is missing.
 
 import { prisma } from "@/lib/db/prisma";
 import { normalizeTitle } from "@/lib/dedupe/matcher";
-
-/**
- * Returns the existing Upwork job when the external id is already stored
- * (bumping lastSeenAt), or null when it should be inserted.
- */
-export async function matchExistingUpworkJob(externalId: string): Promise<{ id: string } | null> {
-  const existing = await prisma.upworkJob.findUnique({ where: { externalId } });
-  if (!existing) return null;
-  await prisma.upworkJob.update({
-    where: { id: existing.id },
-    data: { lastSeenAt: new Date() },
-  });
-  return existing;
-}
 
 export interface BaaeedItemLike {
   externalId?: string | null;

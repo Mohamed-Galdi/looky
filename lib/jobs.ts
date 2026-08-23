@@ -2,7 +2,6 @@ import { prisma } from "@/lib/db/prisma";
 import type {
   JobStatus,
   Prisma,
-  UpworkJob,
   BaaeedJob,
   WwrJob,
   RemotiveJob,
@@ -14,25 +13,21 @@ import type { PlatformSlug } from "@/lib/platforms/types";
 import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 
 // Shared JSON shape used by the jobs list API, the SSR jobs page and the
-// client-side jobs table. Because Upwork, Baaeed and WWR store slightly
-// different fields (postedAt/upworkUrl vs publishedAt/url), every layer must
-// normalize through serializeJob rather than passing raw model rows to the client.
+// client-side jobs table. Because the platforms store slightly different
+// fields, every layer must normalize through serializeJob rather than passing
+// raw model rows to the client.
 
-// Platform-dispatch helpers. Jobs live in three platform tables with the same
-// shared shape; these helpers pick the right model so the AI pipeline, notify,
-// stats, archive and API routes stay platform-aware without duplicating logic.
+// Platform-dispatch helpers. Jobs live in platform tables with the same shared
+// shape; these helpers pick the right model so the AI pipeline, notify, stats,
+// archive and API routes stay platform-aware without duplicating logic.
 
-export type AnyJob = UpworkJob | BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob | HimalayasJob | MostaqlJob;
+export type AnyJob = BaaeedJob | WwrJob | RemotiveJob | RemoteOkJob | HimalayasJob | MostaqlJob;
 
 export function jobUrl(job: AnyJob): string {
-  return "upworkUrl" in job ? job.upworkUrl : job.url;
+  return job.url;
 }
 
-// Upwork uses `postedAt` (nullable) for when the listing appeared; Baaeed and
-// WWR use the always-set `publishedAt`. Fall back to firstSeenAt if postedAt is
-// missing.
 export function jobPublishedAt(job: AnyJob): Date {
-  if ("postedAt" in job) return job.postedAt ?? job.firstSeenAt;
   return job.publishedAt;
 }
 
@@ -40,9 +35,6 @@ export async function findJob(
   platform: PlatformSlug,
   id: string
 ): Promise<AnyJob | null> {
-  if (platform === "upwork") {
-    return prisma.upworkJob.findUnique({ where: { id } });
-  }
   if (platform === "wwr") {
     return prisma.wwrJob.findUnique({ where: { id } });
   }
@@ -57,14 +49,23 @@ export async function findJob(
   return prisma.baaeedJob.findUnique({ where: { id } });
 }
 
+// Fields every platform job table shares, so updateJob can stay platform-agnostic.
+export interface JobUpdateData {
+  status?: JobStatus;
+  appliedAt?: Date | null;
+  viewedAt?: Date | null;
+  ignoreReason?: string | null;
+  proposal?: string | null;
+  aiScore?: number | null;
+  summary?: string | null;
+  reasoning?: string | null;
+}
+
 export async function updateJob(
   platform: PlatformSlug,
   id: string,
-  data: Prisma.UpworkJobUpdateInput
+  data: JobUpdateData
 ) {
-  if (platform === "upwork") {
-    return prisma.upworkJob.update({ where: { id }, data });
-  }
   if (platform === "wwr") {
     return prisma.wwrJob.update({ where: { id }, data });
   }
@@ -74,8 +75,8 @@ export async function updateJob(
   if (platform === "remoteok") {
     return prisma.remoteOkJob.update({ where: { id }, data });
   }
-  if (platform === "himalayas") return prisma.himalayasJob.update({ where: { id }, data: data as Prisma.HimalayasJobUpdateInput });
-  if (platform === "mostaql") return prisma.mostaqlJob.update({ where: { id }, data: data as Prisma.MostaqlJobUpdateInput });
+  if (platform === "himalayas") return prisma.himalayasJob.update({ where: { id }, data });
+  if (platform === "mostaql") return prisma.mostaqlJob.update({ where: { id }, data });
   return prisma.baaeedJob.update({ where: { id }, data });
 }
 
@@ -83,9 +84,6 @@ export async function countJobs(
   platform: PlatformSlug,
   where: Prisma.BaaeedJobWhereInput
 ) {
-  if (platform === "upwork") {
-    return prisma.upworkJob.count({ where: where as Prisma.UpworkJobWhereInput });
-  }
   if (platform === "wwr") {
     return prisma.wwrJob.count({ where: where as Prisma.WwrJobWhereInput });
   }
@@ -121,45 +119,12 @@ export async function listJobs(params: ListJobsParams) {
     ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
   };
 
-  if (platform === "upwork") {
-    const upworkWhere = where as Prisma.UpworkJobWhereInput;
-    const freshestAllowedAt = freshestAllowedAtFor("upwork");
-    upworkWhere.AND = [
-      {
-        OR: [
-          { postedAt: { gte: freshestAllowedAt } },
-          { postedAt: null, firstSeenAt: { gte: freshestAllowedAt } },
-        ],
-      },
-    ];
-    // Upwork's published date is `postedAt`, falling back to `firstSeenAt`
-    // when missing — mirrors jobPublishedAt.
-    if (publishedAfter) {
-      upworkWhere.AND.push({
-        OR: [
-          { postedAt: { gte: publishedAfter } },
-          { postedAt: null, firstSeenAt: { gte: publishedAfter } },
-        ],
-      });
-    }
-    const [total, jobs] = await Promise.all([
-      prisma.upworkJob.count({ where: upworkWhere }),
-      prisma.upworkJob.findMany({
-        where: upworkWhere,
-        orderBy: [{ postedAt: "desc" }, { firstSeenAt: "desc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-    ]);
-    return { jobs, total };
-  }
-
   if (publishedAfter) {
     where.publishedAt = { gte: publishedAfter };
   }
 
-  // Every non-Upwork platform also hides listings older than its freshness
-  // ceiling so stale postings never surface, however recently they were seen.
+  // Every platform also hides listings older than its freshness ceiling so
+  // stale postings never surface, however recently they were seen.
   where.AND = [{ publishedAt: { gte: freshestAllowedAtFor(platform) } }];
 
   if (platform === "wwr") {
@@ -269,14 +234,6 @@ export function serializeJob(platform: PlatformSlug, job: AnyJob): JobsTableJob 
 }
 
 function formatJobMeta(job: AnyJob): string | null {
-  if ("upworkUrl" in job) {
-    const parts: string[] = [];
-    if (job.jobType) parts.push(job.jobType);
-    if (typeof job.budget === "number") {
-      parts.push(`$${job.budget}${typeof job.budgetMax === "number" && job.budgetMax > job.budget ? `–$${job.budgetMax}` : ""}`);
-    }
-    return parts.length > 0 ? parts.join(" · ") : null;
-  }
   if ("companyName" in job) return job.companyName ?? null;
   if ("budgetMin" in job) {
     const parts: string[] = [];

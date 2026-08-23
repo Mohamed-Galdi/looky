@@ -1,10 +1,9 @@
 import type { PlatformSlug } from "./types";
 
-// Per-platform recency ceilings (in hours). Upwork moves fastest — hundreds of
-// posts per hour — so its default is tight; RSS/API platforms keep listings
-// relevant for roughly a week. Each ceiling is overridable via env.
+// Per-platform recency ceilings (in hours). RSS/API platforms keep listings
+// relevant for roughly a week; scraped sources turn over faster. Each ceiling
+// is overridable via env.
 const DEFAULTS: Record<PlatformSlug, number> = {
-  upwork: 24,
   baaeed: 24 * 7,
   wwr: 24 * 7,
   remotive: 24 * 7,
@@ -14,7 +13,6 @@ const DEFAULTS: Record<PlatformSlug, number> = {
 };
 
 const ENV_KEYS: Record<PlatformSlug, string> = {
-  upwork: "UPWORK_MAX_AGE_HOURS",
   baaeed: "BAAEED_MAX_AGE_HOURS",
   wwr: "WWR_MAX_AGE_HOURS",
   remotive: "REMOTIVE_MAX_AGE_HOURS",

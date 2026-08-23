@@ -1,8 +1,8 @@
 // Looky — Prisma schema
-// Platform-based architecture: each platform owns its jobs table, filters,
-// scoring configuration and thresholds. Baaeed keeps its RSS fetching; Upwork
-// uses the Vibeworker API through Apify. Shared core (AI pipeline, Telegram,
-// archive) is driven by the `platform` discriminator.
+// Platform-based architecture: each platform owns its jobs table and scoring
+// configuration. Baaeed/WWR keep their RSS fetching; Remotive/Remote OK/
+// Himalayas use their public APIs; Mostaql is scraped. Shared core (AI
+// pipeline, Telegram, archive) is driven by the `platform` discriminator.
 
 datasource db {
   provider = "postgresql"
@@ -23,8 +23,8 @@ enum JobStatus {
 }
 
 // Baaeed's RSS configuration. Kept as the RSS registry for the Baaeed platform
-// only — it is no longer the storage home for jobs. Jobs now live in
-// `baaeed_jobs` / `upwork_jobs` (see below).
+// only — it is no longer the storage home for jobs. Jobs live in per-platform
+// tables (see below).
 model Feed {
   id             String    @id @default(cuid())
   name           String
@@ -37,56 +37,8 @@ model Feed {
   createdAt      DateTime  @default(now())
 }
 
-// Upwork jobs from the Vibeworker API (through Apify). Every job stores its
-// external Upwork id with a unique constraint so repeated fetches upsert
-// instead of duplicating.
-model UpworkJob {
-  id                    String    @id @default(cuid())
-  externalId            String    @unique // Upwork's own job id
-  title                 String
-  titleNormalized       String // lowercased, trimmed, whitespace-collapsed — used for dedup
-  category              String?
-  jobType               String? // e.g. "fixed", "hourly", "commission"
-  budget                Float?
-  budgetMax             Float?
-  experienceLevel       String?
-  duration              String?
-  connects              Int?
-  hoursPerWeek          String?
-  skills                Json? // string[] of skill names
-  clientLocation        String?
-  clientPaymentVerified Boolean?
-  clientTotalSpent      String?
-  clientHireRate        String?
-  clientRating          Float?
-  clientAvgRate         Float?
-  description           String    @db.Text
-  upworkUrl             String // validated to point at upwork.com
-  scores                Json? // Vibeworker scores: { quickWin, scopeClarity, redFlags, effortHours }
-  postedAt              DateTime?
-  receivedAt            DateTime?
-  firstSeenAt           DateTime  @default(now())
-  lastSeenAt            DateTime  @default(now()) // bumped every check that still finds this job
-  keywordScore          Int       @default(0)
-  aiScore               Int?
-  summary               String?   @db.Text
-  proposal              String?   @db.Text
-  reasoning             String?   @db.Text
-  status                JobStatus @default(NEW)
-  ignoreReason          String? // "filter" | "low_score" | "manual"
-  notified              Boolean   @default(false)
-  appliedAt             DateTime?
-  viewedAt              DateTime? // set when the detail page is opened — drives unread/read inbox styling
-  createdAt             DateTime  @default(now())
-
-  @@index([status])
-  @@index([titleNormalized])
-  @@index([postedAt])
-  @@map("upwork_jobs")
-}
-
 // We Work Remotely jobs, normalized from WWR's RSS feed. Same shared shape as
-// BaaeedJob/UpworkJob plus the WWR-specific listing metadata (region, country,
+// BaaeedJob plus the WWR-specific listing metadata (region, country,
 // state, skills, category, type, expires). `description` is the HTML-stripped
 // text used by scoring and the AI pipeline; `descriptionHtml` keeps the raw
 // listing content available for display/debugging.
@@ -288,9 +240,9 @@ model MostaqlJob {
   @@map("mostaql_jobs")
 }
 
-// Baaeed jobs, normalized from Baaeed's RSS feed. Same shared shape as
-// UpworkJob so the AI pipeline, notifications, stats and archive behave
-// identically for both platforms.
+// Baaeed jobs, normalized from Baaeed's RSS feed. Same shared shape as the
+// other platform job tables so the AI pipeline, notifications, stats and
+// archive behave identically for every platform.
 model BaaeedJob {
   id              String    @id @default(cuid())
   externalId      String?   @unique // guid/id from the feed item when present
@@ -326,7 +278,7 @@ model BaaeedJob {
 model AiRun {
   id              String   @id @default(cuid())
   jobId           String
-  platform        String // "upwork" | "baaeed" — which table jobId points into
+  platform        String // platform slug — which table jobId points into
   model           String // e.g. "deepseek/deepseek-r1:free"
   promptSystem    String   @db.Text
   promptUser      String   @db.Text
@@ -369,7 +321,7 @@ model Profile {
 }
 
 // Single row (id = 1). Everything from Settings sections 3–6. Scoring rules are
-// global (shared by both platforms); keyword/telegram thresholds are per platform.
+// global (shared by all platforms); keyword/telegram thresholds are per platform.
 model Settings {
   id                  Int      @id @default(1)
 
@@ -392,11 +344,6 @@ model Settings {
   maxJobsPerCheck     Int      @default(10) // safety cap on AI calls per single check run
   historyRetentionDays Int?    // null = keep forever
   darkMode            Boolean  @default(false)
-
-  // Upwork platform configuration
-  upworkKeywordThreshold  Int     @default(30) // minimum keyword score to trigger an AI call
-  upworkTelegramThreshold Int     @default(70) // minimum AI score to send a notification
-  upworkFilters           Json? // { keywords, keywordsMode, jobType, minBudget, skills, minClientRating, paymentVerifiedOnly, excludeCommissionOnly }
 
   // Baaeed platform configuration (no filters — relies purely on keyword score + threshold)
   baaeedKeywordThreshold  Int     @default(30)

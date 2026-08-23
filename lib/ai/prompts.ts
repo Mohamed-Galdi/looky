@@ -59,8 +59,8 @@ export interface PromptJobLike {
   company?: string | null;
   description: string;
   keywordScore: number;
-  // Optional platform-specific detail block (e.g. Upwork budget/skills/client
-  // signals + Vibeworker scores) appended to the user prompt as extra signal.
+  // Optional platform-specific detail block (e.g. WWR region/skills or Mostaql
+  // budget/bids) appended to the user prompt as extra signal.
   platformContext?: string;
 }
 

@@ -6,22 +6,18 @@ import { loadFeed } from "@/lib/rss/fetcher";
 import { normalizeTitle } from "@/lib/dedupe/matcher";
 import {
   matchExistingBaaeedJob,
-  matchExistingUpworkJob,
   matchExistingWwrJob,
   matchExistingRemotiveJob,
   matchExistingRemoteOkJob,
   matchExistingHimalayasJob,
   matchExistingMostaqlJob,
 } from "@/lib/platforms/dedupe";
-import { filterUpworkJob } from "@/lib/platforms/filters";
 import {
   keywordThresholdFor,
-  parseUpworkFilters,
   telegramThresholdFor,
   type PlatformSlug,
 } from "@/lib/platforms/types";
-import { fetchUpworkJobs } from "@/lib/platforms/upwork-fetcher";
-import { freshestAllowedAtFor, maxAgeHoursFor } from "@/lib/platforms/freshness";
+import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
 import { fetchRemotiveJobs, REMOTIVE_MIN_INTERVAL_MS } from "@/lib/remotive/fetcher";
 import { fetchRemoteOkJobs } from "@/lib/remoteok/fetcher";
 import { fetchHimalayasJobs } from "@/lib/himalayas/fetcher";
@@ -97,9 +93,8 @@ export async function POST(request: NextRequest) {
   const backfillCounters = { backfilled: 0 };
   const errors: RunError[] = [];
 
-  // Baaeed, WWR and Upwork run independently: a failure on one platform must
-  // never stop the others. Scoring rules are global — the same set applies to
-  // every platform.
+  // Platforms run independently: a failure on one must never stop the others.
+  // Scoring rules are global — the same set applies to every platform.
   await runBaaeedPipeline({
     rules: allRules,
     settings,
@@ -136,14 +131,6 @@ export async function POST(request: NextRequest) {
 
   await runMostaqlPipeline({ rules: allRules, settings, budget, counters, errors });
 
-  await runUpworkPipeline({
-    rules: allRules,
-    settings,
-    budget,
-    counters,
-    errors,
-  });
-
   // Backfill notifications: jobs that crossed their platform threshold but
   // never got pinged — e.g. scored before Telegram was configured, or a send
   // that failed and was released (notify.ts keeps `notified: false` on
@@ -174,7 +161,6 @@ async function backfillNotifications(
 ) {
   try {
     const thresholds = {
-      upwork: telegramThresholdFor(settings, "upwork"),
       baaeed: telegramThresholdFor(settings, "baaeed"),
       wwr: telegramThresholdFor(settings, "wwr"),
       remotive: telegramThresholdFor(settings, "remotive"),
@@ -185,7 +171,6 @@ async function backfillNotifications(
     const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
 
     const [
-      upworkBacklog,
       baaeedBacklog,
       wwrBacklog,
       remotiveBacklog,
@@ -193,16 +178,6 @@ async function backfillNotifications(
       himalayasBacklog,
       mostaqlBacklog,
     ] = await Promise.all([
-      prisma.upworkJob.findMany({
-        where: {
-          notified: false,
-          status: { in: statuses },
-          aiScore: { not: null, gte: thresholds.upwork },
-        },
-        orderBy: { firstSeenAt: "asc" },
-        take: 5,
-        select: { id: true },
-      }),
       prisma.baaeedJob.findMany({
         where: {
           notified: false,
@@ -247,11 +222,6 @@ async function backfillNotifications(
       prisma.mostaqlJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.mostaql } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
     ]);
 
-    for (const { id } of upworkBacklog) {
-      const notify = await maybeNotifyJob(id, "upwork");
-      if (notify.sent) counters.backfilled += 1;
-      else if (notify.error) console.error(`[cron/check] backfill notify job ${id}: ${notify.error}`);
-    }
     for (const { id } of baaeedBacklog) {
       const notify = await maybeNotifyJob(id, "baaeed");
       if (notify.sent) counters.backfilled += 1;
@@ -603,7 +573,7 @@ async function runRemotivePipeline(opts: {
 }
 
 // Remote OK API pipeline — single consolidated request to the public endpoint.
-// No auth and no documented rate limit, so it runs on every check like Upwork;
+// No auth and no documented rate limit, so it runs on every check;
 // the freshness ceiling drops the API's months-old tail before storage. The
 // legal-notice first row and undatable rows are already filtered by the fetcher.
 async function runRemoteOkPipeline(opts: {
@@ -792,115 +762,3 @@ async function runMostaqlPipeline(opts: {
   }
 }
 
-async function runUpworkPipeline(opts: {
-  rules: ScoringRule[];
-  settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
-  counters: RunCounters;
-  errors: RunError[];
-}) {
-  const apiKey = process.env.VIBEWORKER_API_KEY?.trim();
-  const token = process.env.APIFY_API_TOKEN?.trim();
-  const endpoint = process.env.UPWORK_API_ENDPOINT?.trim();
-
-  if (!apiKey || !token) {
-    opts.errors.push({
-      platform: "upwork",
-      source: "config",
-      error: "APIFY_API_TOKEN / VIBEWORKER_API_KEY not set",
-    });
-    return;
-  }
-
-  opts.counters.platformsProcessed += 1;
-
-  try {
-    const filters = parseUpworkFilters(opts.settings?.upworkFilters);
-    const keywordThreshold = keywordThresholdFor(opts.settings, "upwork");
-
-    const jobs = await fetchUpworkJobs({
-      apiKey,
-      token,
-      endpoint,
-      keywords: filters.keywords,
-      maxAgeHours: maxAgeHoursFor("upwork"),
-    });
-
-    for (const item of jobs) {
-      const existing = await matchExistingUpworkJob(item.externalId);
-      if (existing) {
-        await prisma.upworkJob.update({
-          where: { id: existing.id },
-          data: { lastSeenAt: new Date() },
-        });
-        opts.counters.duplicated += 1;
-        continue;
-      }
-
-      const keywordScore = scoreJob(
-        { title: item.title, description: item.description },
-        opts.rules
-      );
-      const filtered = filterUpworkJob(
-        {
-          title: item.title,
-          description: item.description,
-          jobType: item.jobType,
-          budget: item.budget,
-          budgetMax: item.budgetMax,
-          skills: item.skills,
-          clientRating: item.clientRating,
-          clientPaymentVerified: item.clientPaymentVerified,
-        },
-        filters
-      );
-      const belowThreshold = !filtered.eligible || keywordScore < keywordThreshold;
-
-      const job = await prisma.upworkJob.create({
-        data: {
-          externalId: item.externalId,
-          title: item.title,
-          titleNormalized: normalizeTitle(item.title),
-          category: item.category,
-          jobType: item.jobType,
-          budget: item.budget,
-          budgetMax: item.budgetMax,
-          experienceLevel: item.experienceLevel,
-          duration: item.duration,
-          connects: item.connects,
-          hoursPerWeek: item.hoursPerWeek,
-          skills: item.skills ?? undefined,
-          clientLocation: item.clientLocation,
-          clientPaymentVerified: item.clientPaymentVerified,
-          clientTotalSpent: item.clientTotalSpent,
-          clientHireRate: item.clientHireRate,
-          clientRating: item.clientRating,
-          clientAvgRate: item.clientAvgRate,
-          description: item.description,
-          upworkUrl: item.upworkUrl,
-          scores: (item.scores ?? undefined) as Prisma.InputJsonValue | undefined,
-          postedAt: item.postedAt,
-          receivedAt: item.receivedAt,
-          keywordScore,
-          status: belowThreshold ? "IGNORED" : "NEW",
-          ignoreReason: belowThreshold ? (filtered.eligible ? "low_score" : "filter") : null,
-        },
-      });
-      opts.counters.created += 1;
-
-      if (belowThreshold) {
-        opts.counters.ignored += 1;
-        continue;
-      }
-
-      await processNewJob({ jobId: job.id, platform: "upwork", budget: opts.budget, counters: opts.counters });
-    }
-  } catch (error) {
-    opts.errors.push({
-      platform: "upwork",
-      source: "upwork-api",
-      error: error instanceof Error ? error.message : String(error),
-    });
-    console.error("[cron/check] upwork pipeline failed:", error);
-  }
-}
