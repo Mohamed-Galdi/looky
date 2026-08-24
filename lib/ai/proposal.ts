@@ -1,48 +1,37 @@
 import { prisma } from "@/lib/db/prisma";
-import type { JobStatus, Profile, Settings } from "@prisma/client";
+import type { Profile, Settings } from "@prisma/client";
 import type { PlatformSlug } from "@/lib/platforms/types";
-import { findJob, updateJob, type JobUpdateData } from "@/lib/jobs";
-import { callOpenRouter, extractJson } from "./client";
-import { aiResponseSchema, type AiResponse } from "./schema";
+import { findJob, updateJob } from "@/lib/jobs";
+import { callOpenRouter, type OpenRouterMessage } from "./client";
 import {
   buildSystemPrompt,
   buildUserPrompt,
   type PromptJobLike,
 } from "./prompts";
 
-// Orchestrates one job through the AI pipeline (Architecture spec §7): build
-// prompts from Settings + Profile + recent proposals, call OpenRouter (retrying
-// once against the fallback model), persist an AiRun row for EVERY attempt, then
-// move the job to READY (or AI_FAILED). Never throws — the cron route relies on
-// this to keep processing the rest of the batch.
-//
-// Jobs live in per-platform tables, so every function takes a PlatformSlug and
-// dispatches through it.
+// Pipeline v2 proposal generation (docs/pipeline_v2_notify_first.md). Nothing
+// here runs at ingest — the user clicks "Generate" on a job page, optionally
+// adds custom instructions, picks one of the enabled free models, and can
+// refine the result by replying. Every turn is persisted as a ProposalMessage
+// so the full audit trail survives, and the job's `proposal` draft always
+// points at the latest successful answer. A failed turn never destroys an
+// existing draft. Never throws — callers render the error from the result.
 
-const DEFAULT_MODEL = "openai/gpt-oss-20b:free";
-
-export interface AiContext {
+export interface ProposalContext {
   settings: Settings | null;
   profile: Profile | null;
   recentProposals: string[];
   apiKey: string | null;
 }
 
-export interface ProcessJobWithAiResult {
-  ok: boolean;
-  status: JobStatus;
-  model: string | null;
-  error: string | null;
-}
-
-export async function loadAiContext(): Promise<AiContext> {
+export async function loadProposalContext(): Promise<ProposalContext> {
   const [settings, profile] = await Promise.all([
     prisma.settings.findUnique({ where: { id: 1 } }),
     prisma.profile.findUnique({ where: { id: 1 } }),
   ]);
 
-  // AI Memory (spec §7.6): the 5 most recent APPLIED proposals across every
-  // platform, injected into the system prompt placeholder for a consistent voice.
+  // AI Memory: the 5 most recent APPLIED proposals across every platform,
+  // injected into the system prompt placeholder for a consistent voice.
   const [baaeedApplied, wwrApplied, remotiveApplied, remoteokApplied, himalayasApplied, mostaqlApplied] = await Promise.all([
     prisma.baaeedJob.findMany({
       where: { status: "APPLIED", proposal: { not: null } },
@@ -96,146 +85,26 @@ export async function loadAiContext(): Promise<AiContext> {
   };
 }
 
-export interface AttemptResult {
-  model: string;
-  success: boolean;
-  raw: string | null;
-  parsed: AiResponse | null;
-  error: string | null;
-  latencyMs: number;
-}
+const DEFAULT_MODEL = "openai/gpt-oss-20b:free";
 
-async function attempt(
-  model: string,
-  apiKey: string,
-  systemPrompt: string,
-  userPrompt: string,
-  temperature: number,
-  maxTokens: number
-): Promise<AttemptResult> {
-  let latencyMs = 0;
-  try {
-    const result = await callOpenRouter({
-      model,
-      apiKey,
-      systemPrompt,
-      userPrompt,
-      temperature,
-      maxTokens,
-    });
-    latencyMs = result.latencyMs;
-    const parsed = aiResponseSchema.parse(extractJson(result.raw));
-    return { model, success: true, raw: result.raw, parsed, error: null, latencyMs };
-  } catch (error) {
-    return {
-      model,
-      success: false,
-      raw: null,
-      parsed: null,
-      error: error instanceof Error ? error.message : String(error),
-      latencyMs,
-    };
-  }
-}
-
-export interface AiPromptRun {
-  ok: boolean;
-  model: string | null;
-  raw: string | null;
-  parsed: AiResponse | null;
-  error: string | null;
-  attempts: AttemptResult[];
-}
-
-// Runs the primary model then, on failure, the fallback. Shared by the cron
-// pipeline and /api/settings/test-prompt so both behave identically.
-export async function runPrompt(
-  ctx: Pick<AiContext, "settings" | "apiKey">,
-  systemPrompt: string,
-  userPrompt: string
-): Promise<AiPromptRun> {
-  const temperature = ctx.settings?.aiTemperature ?? 0.6;
-  const maxTokens = ctx.settings?.aiMaxTokens ?? 1500;
-  const primaryModel = ctx.settings?.aiModel || DEFAULT_MODEL;
-  const fallbackModel = ctx.settings?.aiFallbackModel;
-
-  if (!ctx.apiKey) {
-    return {
-      ok: false,
-      model: null,
-      raw: null,
-      parsed: null,
-      error: "No OpenRouter API key configured",
-      attempts: [
-        {
-          model: primaryModel,
-          success: false,
-          raw: null,
-          parsed: null,
-          error: "No OpenRouter API key configured",
-          latencyMs: 0,
-        },
-      ],
-    };
-  }
-
-  const attempts: AttemptResult[] = [];
-  let result = await attempt(primaryModel, ctx.apiKey, systemPrompt, userPrompt, temperature, maxTokens);
-  attempts.push(result);
-
-  if (!result.success && fallbackModel) {
-    const fallback = await attempt(fallbackModel, ctx.apiKey, systemPrompt, userPrompt, temperature, maxTokens);
-    attempts.push(fallback);
-    result = fallback;
-  }
-
-  const error = result.success
-    ? null
-    : attempts.map((a) => a.error).filter(Boolean).join(" → fallback: ") || "AI call failed";
-
-  return {
-    ok: result.success,
-    model: result.model,
-    raw: result.raw,
-    parsed: result.parsed,
-    error,
-    attempts,
-  };
-}
-
-async function recordAiRun(params: {
-  jobId: string;
-  platform: PlatformSlug;
-  model: string;
-  systemPrompt: string;
-  userPrompt: string;
-  success: boolean;
-  raw?: string | null;
-  parsed?: AiResponse | null;
-  error?: string | null;
-  latencyMs?: number;
-}) {
-  await prisma.aiRun.create({
-    data: {
-      jobId: params.jobId,
-      platform: params.platform,
-      model: params.model,
-      promptSystem: params.systemPrompt,
-      promptUser: params.userPrompt,
-      rawResponse: params.raw ?? null,
-      parsedSummary: params.parsed?.summary ?? null,
-      parsedProposal: params.parsed?.proposal ?? null,
-      parsedReasoning: params.parsed?.reasoning ?? null,
-      parsedScore: params.parsed?.ai_score ?? null,
-      success: params.success,
-      errorMessage: params.error ?? null,
-      latencyMs: params.latencyMs ?? null,
-    },
+// Resolves which model a generation uses: an explicit pick validated against
+// the enabled ProposalModel rows, else the oldest enabled model, else the
+// built-in default slug.
+export async function resolveProposalModel(requested?: string | null): Promise<string | null> {
+  const models = await prisma.proposalModel.findMany({
+    where: { enabled: true },
+    orderBy: { createdAt: "asc" },
   });
+
+  if (requested) {
+    const match = models.find((m) => m.model === requested);
+    return match ? match.model : null;
+  }
+  return models[0]?.model ?? DEFAULT_MODEL;
 }
 
 // WWR-specific prompt enrichment: region, country, state, category, type and
-// skills are appended so the AI can score with full context. `expiresAt` tells
+// skills are appended so the AI can write with full context. `expiresAt` tells
 // the AI how long the listing stays open.
 interface WwrPromptContext {
   company: string | null;
@@ -262,7 +131,7 @@ function formatWwrContext(job: WwrPromptContext): string {
 }
 
 // Remotive-specific prompt enrichment: company, category, job type, salary and
-// location restriction give the AI full context for scoring.
+// location restriction give the AI full context.
 interface RemotivePromptContext {
   companyName: string | null;
   category: string | null;
@@ -316,8 +185,8 @@ function formatRemotiveContext(job: RemotivePromptContext): string {
 }
 
 // Remote OK-specific prompt enrichment: company, location, tags and salary
-// range give the AI full context for scoring — same philosophy as the other
-// platform context blocks.
+// range give the AI full context — same philosophy as the other platform
+// context blocks.
 interface RemoteOkPromptContext {
   companyName: string | null;
   location: string | null;
@@ -404,63 +273,152 @@ async function buildPromptJob(platform: PlatformSlug, jobId: string): Promise<Pr
   };
 }
 
-export async function processJobWithAi(
-  jobId: string,
-  platform: PlatformSlug
-): Promise<ProcessJobWithAiResult> {
-  const job = await findJob(platform, jobId);
+const INITIAL_INSTRUCTION = "Write a proposal for this job.";
+const REGENERATE_INSTRUCTION = "Rewrite the proposal.";
 
-  if (!job) {
-    return { ok: false, status: "AI_FAILED", model: null, error: "Job not found" };
-  }
-
-  const ctx = await loadAiContext();
-  const promptJob = await buildPromptJob(platform, jobId);
-  if (!promptJob) {
-    return { ok: false, status: "AI_FAILED", model: null, error: "Job not found" };
-  }
-
-  const systemPrompt = buildSystemPrompt({
-    settings: ctx.settings,
-    profile: ctx.profile,
-    feedPromptOverride: null,
-    recentProposals: ctx.recentProposals,
+async function recordMessage(params: {
+  jobId: string;
+  platform: PlatformSlug;
+  role: "user" | "assistant";
+  content: string;
+  model?: string | null;
+  success?: boolean | null;
+  errorMessage?: string | null;
+  latencyMs?: number | null;
+}) {
+  await prisma.proposalMessage.create({
+    data: {
+      jobId: params.jobId,
+      platform: params.platform,
+      role: params.role,
+      content: params.content,
+      model: params.model ?? null,
+      success: params.success ?? null,
+      errorMessage: params.errorMessage ?? null,
+      latencyMs: params.latencyMs ?? null,
+    },
   });
-  const userPrompt = buildUserPrompt(promptJob);
+}
 
-  const { ok, model: usedModel, parsed, error, attempts } = await runPrompt(ctx, systemPrompt, userPrompt);
+export interface GenerateProposalResult {
+  ok: boolean;
+  model: string | null;
+  proposal: string | null;
+  error: string | null;
+}
 
-  // Persist one AiRun row per attempt — the full audit trail (spec §7.5).
-  for (const a of attempts) {
-    await recordAiRun({
-      jobId,
-      platform,
-      model: a.model,
-      systemPrompt,
-      userPrompt,
-      success: a.success,
-      raw: a.raw,
-      parsed: a.parsed,
-      error: a.error,
-      latencyMs: a.latencyMs,
+// One conversational turn. `message` is the user's custom instruction — empty
+// means "default ask" on a fresh thread or "rewrite" on an existing one. The
+// job listing itself is re-injected invisibly on every call so the thread only
+// stores human-readable turns.
+export async function generateProposal(params: {
+  platform: PlatformSlug;
+  jobId: string;
+  message?: string | null;
+  model?: string | null;
+}): Promise<GenerateProposalResult> {
+  const job = await findJob(params.platform, params.jobId);
+  if (!job) {
+    return { ok: false, model: null, proposal: null, error: "Job not found" };
+  }
+
+  const model = await resolveProposalModel(params.model);
+  if (params.model && !model) {
+    return {
+      ok: false,
+      model: null,
+      proposal: null,
+      error: "The selected model is not available — pick another one in the model list.",
+    };
+  }
+  const ctx = await loadProposalContext();
+  if (!ctx.apiKey) {
+    return {
+      ok: false,
+      model,
+      proposal: null,
+      error: "No OpenRouter API key configured (set it in Settings → AI or the OPENROUTER_API_KEY env var).",
+    };
+  }
+
+  const promptJob = await buildPromptJob(params.platform, params.jobId);
+  if (!promptJob) {
+    return { ok: false, model, proposal: null, error: "Job not found" };
+  }
+
+  const thread = await prisma.proposalMessage.findMany({
+    where: { platform: params.platform, jobId: params.jobId },
+    orderBy: { createdAt: "asc" },
+  });
+
+  const hasSuccessfulAnswer = thread.some((m) => m.role === "assistant" && m.success);
+  const trimmedMessage = params.message?.trim() || "";
+  const userContent =
+    trimmedMessage || (hasSuccessfulAnswer ? REGENERATE_INSTRUCTION : INITIAL_INSTRUCTION);
+
+  await recordMessage({
+    jobId: params.jobId,
+    platform: params.platform,
+    role: "user",
+    content: userContent,
+  });
+
+  const apiMessages: OpenRouterMessage[] = [
+    {
+      role: "system",
+      content: buildSystemPrompt({
+        settings: ctx.settings,
+        profile: ctx.profile,
+        feedPromptOverride: null,
+        recentProposals: ctx.recentProposals,
+      }),
+    },
+    // Invisible context block — keeps the listing fresh in every turn without
+    // cluttering the stored thread with duplicated job text.
+    { role: "user", content: buildUserPrompt(promptJob) },
+    ...thread
+      .filter((m) => m.role === "assistant" ? m.success === true : true)
+      .map((m) => ({ role: m.role as "user" | "assistant", content: m.content })),
+    { role: "user", content: userContent },
+  ];
+
+  const started = Date.now();
+  try {
+    const result = await callOpenRouter({
+      model: model ?? DEFAULT_MODEL,
+      apiKey: ctx.apiKey,
+      messages: apiMessages,
+      temperature: ctx.settings?.aiTemperature ?? 0.6,
+      maxTokens: ctx.settings?.aiMaxTokens ?? 1500,
     });
+    const latencyMs = Date.now() - started;
+
+    await recordMessage({
+      jobId: params.jobId,
+      platform: params.platform,
+      role: "assistant",
+      content: result.raw,
+      model,
+      success: true,
+      latencyMs,
+    });
+
+    // Preserve APPLIED/ARCHIVED jobs' status; just refresh the draft.
+    await updateJob(params.platform, params.jobId, { proposal: result.raw });
+
+    return { ok: true, model, proposal: result.raw, error: null };
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    await recordMessage({
+      jobId: params.jobId,
+      platform: params.platform,
+      role: "assistant",
+      content: "",
+      model,
+      success: false,
+      errorMessage,
+      latencyMs: Date.now() - started,
+    });
+    return { ok: false, model, proposal: null, error: errorMessage };
   }
-
-  const updateData: JobUpdateData = {
-    aiScore: ok && parsed ? parsed.ai_score : null,
-    summary: ok && parsed ? parsed.summary : null,
-    reasoning: ok && parsed ? parsed.reasoning : null,
-    proposal: ok && parsed ? parsed.proposal : null,
-  };
-
-  if (ok && parsed) {
-    // Keep APPLIED/ARCHIVED as-is on a regenerate; everything else → READY.
-    const nextStatus: JobStatus =
-      job.status === "APPLIED" || job.status === "ARCHIVED" ? job.status : "READY";
-    await updateJob(platform, jobId, { ...updateData, status: nextStatus });
-    return { ok: true, status: nextStatus, model: usedModel, error: null };
-  }
-
-  await updateJob(platform, jobId, { ...updateData, status: "AI_FAILED" });
-  return { ok: false, status: "AI_FAILED", model: usedModel, error };
 }

@@ -1,121 +1,123 @@
 # Looky — Technical & Engineering Manual
 
-This is the engineering handoff doc. Read this first; it explains how the whole app works so you can change it safely. The product-level spec lives in [architecture_development_specification.md](architecture_development_specification.md), the build history/gotchas in [roadmap_progress.md](roadmap_progress.md), and the user-facing manual in [user_manual.md](user_manual.md).
+This is the engineering handoff doc. Read this first; it explains how the whole app works so you can change it safely. The product-level spec lives in [architecture_development_specification.md](architecture_development_specification.md) (partially superseded — see [pipeline_v2_notify_first.md](pipeline_v2_notify_first.md)), the build history/gotchas in [roadmap_progress.md](roadmap_progress.md), and the user-facing manual in [user_manual.md](user_manual.md).
 
 ## 1. What this app is
 
-A single-user, self-hosted job-discovery assistant. It polls RSS feeds from freelance platforms, dedupes new listings, scores them with keyword rules, AI-scores the survivors via OpenRouter (free models), writes a draft proposal, and pings the owner on Telegram when something scores high. The owner applies manually — the app just curates.
+A single-user, self-hosted job-discovery assistant. It polls six platform sources (RSS feeds, public APIs, one scraper), dedupes new listings, scores them with keyword rules, and stores them: above the platform's notify threshold the owner gets a Telegram ping immediately and the job waits as `NEW`; below it the job is stored `IGNORED` without ceremony. **No AI runs at ingest** (pipeline v2). When the owner opens a job worth pursuing, they generate a proposal on demand with a free OpenRouter model, refine it conversationally, then apply manually on the platform.
 
-**Design principles (from the spec):** zero recurring cost (all free tiers), the Job Details page is the product, nothing is thrown away (full AI audit trail per attempt), and every job's status tells you exactly where it is in the pipeline.
+**Design principles:** zero recurring cost (all free tiers), the Job Details page is the product, the machine notifies but the human decides, and every job's status tells you exactly where it is in the pipeline.
 
 ## 2. Stack
 
 - **Next.js 15.5 (App Router, TypeScript)** — React 19, Tailwind CSS v4, shadcn/ui (Nova preset), `lucide-react` icons, `recharts` charts.
-- **Prisma 7.9** (`@prisma/client` + `@prisma/adapter-pg` + `pg`) against **Neon PostgreSQL**, configured via `prisma.config.ts` (datasource `url = env("DATABASE_URL")`, migrations + seed paths there). The runtime client uses the **PrismaPg driver adapter** (`lib/db/prisma.ts`); schema `generator client { provider = "prisma-client-js" }` is still present. Note: the older docs say "Prisma 6 pinned" — that predates the Prisma 7 migration (commit "Fix Prisma 7 seed"), the installed version is 7.9.1.
+- **Prisma 7.9** (`@prisma/client` + `@prisma/adapter-pg` + `pg`) against **Neon PostgreSQL**, configured via `prisma.config.ts` (datasource `url = env("DATABASE_URL")`, migrations + seed paths there). The runtime client uses the **PrismaPg driver adapter** (`lib/db/prisma.ts`); schema `generator client { provider = "prisma-client-js" }` is still present.
 - **iron-session** — signed httpOnly cookie session (30 days). **bcryptjs** password check. **zod** v4 for all request validation.
-- **rss-parser** for feeds, **OpenRouter API** for AI, **Telegram Bot API** for notifications.
-- **Scheduler:** GitHub Actions workflow calls the check endpoint on a cron (`*/10`).
-- **Hosting:** Vercel (serverless, maxDuration 300s on the cron route).
+- **rss-parser** for feeds, **OpenRouter API** for on-demand proposals, **Telegram Bot API** for notifications.
+- **Scheduler:** GitHub Actions workflow calls the check endpoint hourly (`0 * * * *`, plus `workflow_dispatch`).
+- **Hosting:** Vercel (serverless).
 
 ## 3. Folder structure (what lives where)
 
 ```text
 app/
-  layout.tsx                 # root layout — reads Settings.darkMode, renders .dark class
-  login/page.tsx             # password login (client component)
-  (dashboard)/layout.tsx     # auth-gated shell: sidebar + header
-  (dashboard)/dashboard/     # stat cards + charts
-  (dashboard)/jobs/page.tsx  # jobs table (server fetch, then client table)
-  (dashboard)/jobs/[id]/     # job detail page
-  (dashboard)/settings/      # tab shell + one page per tab (profile/platforms/ai/scoring/telegram/general)
-  api/                       # one route.ts per endpoint (see §7)
+  layout.tsx                       # root layout — reads Settings.darkMode, renders .dark class
+  login/page.tsx                   # password login (client component)
+  (dashboard)/layout.tsx           # auth-gated shell: sidebar + header
+  (dashboard)/dashboard/           # stat cards + charts
+  (dashboard)/jobs/page.tsx        # jobs table (server fetch, then client table)
+  (dashboard)/jobs/[platform]/[id]/page.tsx   # job detail + proposal panel
+  (dashboard)/docs/page.tsx        # in-app "how it works" (statuses/pipeline)
+  (dashboard)/settings/            # tab shell + profile/thresholds/ai/scoring/telegram/general
+  api/                             # one route.ts per endpoint (see §7)
 components/
-  ui/                        # shadcn primitives
-  app-sidebar.tsx            # nav + DarkModeToggle + logout
-  dark-mode-toggle.tsx       # client toggle that flips <html class> and PATCHes /api/settings
-  dashboard/, jobs/, settings/   # feature components
+  ui/                              # shadcn primitives
+  app-sidebar.tsx                  # nav + DarkModeToggle + logout
+  dark-mode-toggle.tsx             # client toggle that flips <html class> and PATCHes /api/settings
+  dashboard/, jobs/, settings/     # feature components (incl. jobs/proposal-panel.tsx, settings/proposal-models-manager.tsx)
 lib/
   auth/       session.ts + password.ts
-  db/prisma.ts               # PrismaClient singleton with PrismaPg adapter
-  rss/        fetcher.ts + parser.ts     → normalized RssItem[]
-  dedupe/     matcher.ts                  → matchExistingJob()
+  db/prisma.ts                     # PrismaClient singleton with PrismaPg adapter
+  rss/        fetcher.ts + parser.ts         → normalized RssItem[] (Baaeed + WWR)
+  remotive/ remoteok/ himalayas/ mostaql/ fetcher.ts   → per-platform API/scraper items
+  platforms/  types.ts (PlatformSlug, thresholdFor) · dedupe.ts (matchExisting<Platform>Job) · freshness.ts (per-platform listing-age ceiling)
+  dedupe/     matcher.ts                  → normalizeTitle() shared by platform dedupe
   scoring/    engine.ts                   → pure scoreJob()
-  ai/         client.ts (OpenRouter+extractJson) · schema.ts (zod) · prompts.ts (template+render) · pipeline.ts (orchestration)
-  telegram/   client.ts (send) · formatter.ts (MarkdownV2) · notify.ts (maybeNotifyJob)
-  jobs.ts     shared listJobs() used by API + /jobs page
+  ai/         client.ts (callOpenRouter, plain-text) · prompts.ts (system template + renderProfile) · proposal.ts (generateProposal)
+  telegram/   client.ts (resolveTelegramConfig/send) · formatter.ts (MarkdownV2) · notify.ts (maybeNotifyJob)
+  jobs.ts     findJob/updateJob/listJobs/countJobs/serializeJob — platform dispatch helpers
   stats.ts    dashboard aggregations
-  archive.ts  runRetentionArchive() (Phase 7)
+  archive.ts  runRetentionArchive()
   utils.ts    cn() helper
 middleware.ts    # session gate; allows /login, /api/auth/*, /api/cron/*
-prisma/schema.prisma  # source of truth (below)
-vercel.json          # maxDuration 300 for the cron route
-.github/workflows/check.yml  # the only scheduler
+prisma/schema.prisma + prisma/seed.ts   # source of truth + bootstrap data
+.github/workflows/check.yml      # the only scheduler
 ```
 
 ## 4. Data model (prisma/schema.prisma)
 
-Single-user → **one row each** for `Settings` and `Profile` (`id = 1`). Everything else is a table.
+Single-user → **one row each** for `Settings` and `Profile` (`id = 1`). Jobs live in **per-platform tables** sharing one shape; everything downstream keys off the `platform` slug.
 
 | Model | Purpose | Key fields / notes |
 | ----- | ------- | ------------------ |
-| `Settings` (id=1) | All app config | AI (key, models, temp, tokens, prompts, keywordThreshold), Telegram (token, chatId, threshold), General (timezone, maxJobsPerCheck, historyRetentionDays, darkMode). **Settings row overrides code defaults everywhere** — check it before changing model defaults. |
-| `Profile` (id=1) | The owner's CV | aboutMe, careerSummary, education/diplomas/experience/projects/languages/certifications (JSON arrays), skills (JSON string[]), github/portfolio/linkedin, proposalStyle. Injected into every AI prompt. |
-| `Feed` | One RSS source | `platform` = unique slug used as the dedup namespace; `promptOverride` appended to AI system prompt for this feed; `enabled` gate. |
-| `Job` | A listing | Status enum below. `titleNormalized` for dedup. `keywordScore` (rule-based) vs `aiScore` (0–100). `proposal`/`summary`/`reasoning` = latest successful AI result. `notified` = Telegram already sent. `appliedAt`. |
-| `AiRun` | Audit trail | **One row per AI attempt** (success OR failure): promptSystem, promptUser, rawResponse, parsed*, success, errorMessage, latencyMs, model. Cascade-deletes with Job. |
-| `ScoringRule` | Keyword weights | `weight` can be negative. Seeded with fixed ids (`seed-laravel`, …) so re-seeding never clobbers edits (`update: {}`). |
+| `Settings` (id=1) | All app config | AI (`openRouterApiKey`, aiTemperature, aiMaxTokens, systemPrompt, proposalPrompt), Telegram (token, chatId), General (timezone, historyRetentionDays, darkMode), six `<platform>Threshold` columns (default 30), `remotiveLastFetchedAt` rate-limit guard. **Settings row overrides code defaults everywhere** — check it before changing defaults. |
+| `Profile` (id=1) | The owner's CV | aboutMe, careerSummary, education/experience/projects/languages (JSON arrays), skills (JSON string[]), github/portfolio/linkedin, proposalStyle. Injected into the proposal system prompt. |
+| `Feed` | RSS registry (Baaeed + WWR only) | `platform` unique slug; `rssUrl`; `enabled`; `promptOverride` reserved in the prompt template's `{{feedPromptOverride}}`. |
+| `<Platform>Job` ×6 (`baaeed_jobs`, `wwr_jobs`, `remotive_jobs`, `remoteok_jobs`, `himalayas_jobs`, `mostaql_jobs`) | A listing | Shared shape: `titleNormalized` (dedup), `keywordScore` (rule-based, computed at ingest), `proposal` (current draft), `status`, `ignoreReason` (`low_score`\|`manual`), `notified`, `appliedAt`, `viewedAt`, `firstSeenAt`/`lastSeenAt`. Platform-specific extras (WWR region/skills, Mostaql budget/bids, Remote OK salary range…) feed scoring context and the proposal prompt. |
+| `ProposalMessage` | Conversation audit trail per job | `jobId` + `platform` (plain indexed pair, no cross-table FK), `role` user/assistant, assistant rows carry model/success/errorMessage/latencyMs. Replaces the old `AiRun`. |
+| `ProposalModel` | Free OpenRouter models offered in the picker | `model` unique slug, `enabled` toggle. Seeded defaults; managed from Settings → Proposal Models or `/api/settings/models`. |
+| `ScoringRule` | Keyword weights (global, shared by all platforms) | `weight` can be negative. Seeded with fixed ids (`seed-laravel`, …) so re-seeding never clobbers edits (`update: {}`). |
 
 ```text
-enum JobStatus { NEW PROCESSING AI_FAILED READY APPLIED IGNORED ARCHIVED }
+enum JobStatus { NEW APPLIED IGNORED ARCHIVED }
 ```
 
-**Status semantics:** `NEW` stored+scored not yet AI; `PROCESSING` AI in flight; `AI_FAILED` AI errored (has stored error); `READY` AI done awaiting review; `APPLIED`/`IGNORED` owner or auto decisions (`ignoreReason`: `low_score` | `manual`); `ARCHIVED` past retention window, **hidden from default views**.
+**Status semantics:** `NEW` passed its platform threshold, waiting for review (may or may not have been notified); `APPLIED` owner decision (`appliedAt` set); `IGNORED` below threshold at ingest (auto, reason `low_score`) or ignored manually; `ARCHIVED` past retention window, hidden from default views. Notification state lives solely on the `notified` flag — not on status.
 
 ## 5. The core pipeline (app/api/cron/check/route.ts)
 
-GitHub Actions POSTs every hour with `Authorization: Bearer $CRON_SECRET`. For each enabled feed:
+GitHub Actions POSTs hourly with `Authorization: Bearer $CRON_SECRET`. Six pipelines run sequentially and independently (Baaeed, WWR, Remotive, Remote OK, Himalayas, Mostaql) — one platform's failure never stops the others. Per item:
 
-1. `loadFeed(rssUrl)` → fetch (15s timeout, browser UA) → `parseFeedXml` → normalized `RssItem[]` (`{externalId?, title, company?, url, description, publishedAt}`).
-2. Per item: `matchExistingJob(feedId, item)` — dedup (see §5.1). Duplicate → bump `lastSeenAt`, skip.
-3. New → `scoreJob()` (keyword rules) → if `< keywordThreshold` store `IGNORED/low_score`; else `NEW`.
-4. Above-threshold jobs run `processJobWithAi()` sequentially, capped at `maxJobsPerCheck` (remaining stay `NEW` for next run).
-5. After each AI run, `maybeNotifyJob()` may fire Telegram.
+1. Fetch from the platform source (RSS via rss-parser, public JSON APIs, or the Mostaql HTML scraper) → normalized item.
+2. Dedupe against that platform's table via `matchExisting<Platform>Job()` (`externalId` first, then normalized title + published date). Duplicate → bump `lastSeenAt`, skip.
+3. Freshness gate: listings older than the platform's ceiling are skipped (`jobsStaleSkipped`).
+4. New → `scoreJob()` (global keyword rules) → below `thresholdFor(settings, platform)` → store `IGNORED/low_score`; else store `NEW`.
+5. Immediately after storing an above-threshold job: `maybeNotifyJob(jobId, platform)` fires Telegram (no AI involved).
 
-Errors are isolated per feed (`errors[]` array in the response) — one broken feed never stops the others. Response JSON: `{ok, feedsProcessed, platformsProcessed, jobsCreated, jobsDuplicated, jobsIgnored, jobsAiProcessed, jobsAiFailed, jobsNotified, jobsBackfilled, errors}`. RSS feeds are routed to their own platform pipeline by `Feed.platform` (`baaeed` → `baaeed_jobs`, `wwr` → `wwr_jobs`); the Remotive API pipeline runs independently (one request per run, rate-limited to 4/day via `Settings.remotiveLastFetchedAt`); `platformsProcessed` counts how many platform pipelines ran (`baaeed`/`wwr` when they have enabled feeds, `remotive` when the rate-limit allows, `upwork` when the API is configured) — a value of 0–4.
+After all pipelines, a **backfill sweep** re-checks every platform for `notified=false` jobs with `keywordScore ≥ threshold` (statuses `NEW/APPLIED`, oldest first, take 5 per platform) — covers sends that failed and released their claim, credentials configured after ingest, and thresholds lowered after jobs were stored. `maybeNotifyJob`'s atomic claim keeps this exactly-once.
 
-### 5.1 Dedup (lib/dedupe/matcher.ts) — spec §5
+Response JSON: `{ok, feedsProcessed, platformsProcessed, jobsCreated, jobsDuplicated, jobsStaleSkipped, jobsIgnored, jobsNotified, jobsBackfilled, errors}` where `errors[]` entries carry `{platform, source, error}`.
 
-Title normalization: lowercase, trim, collapse whitespace, strip trailing punctuation → `titleNormalized`.
+### 5.1 Dedup (lib/platforms/dedupe.ts + lib/dedupe/matcher.ts)
 
-1. If item has `externalId` → match on `(feedId, externalId)`. Hit = duplicate.
-2. Else match on `(feedId, titleNormalized, publishedAt)` (exact, UTC). No hit = new job.
-3. Same title+time but **different company** (both present) → treated as a genuine repost → new job.
+Title normalization (`normalizeTitle`): lowercase, trim, collapse whitespace, strip trailing punctuation → `titleNormalized`. Match order: `(externalId)` when the source provides one, else `(titleNormalized, publishedAt)` exact UTC; same title+time but different company = genuine repost = new job. Dedup is per-platform only (cross-platform dedup is post-MVP).
 
-Indexes on `(feedId, externalId)` and `(feedId, titleNormalized, publishedAt)` keep these O(1). Dedup is per-platform only (cross-platform dedup is post-MVP).
+### 5.2 Keyword scoring (lib/scoring/engine.ts)
 
-### 5.2 Keyword scoring (lib/scoring/engine.ts) — spec §6
+Pure function: lowercase title+description, sum weights of enabled global rules whose keyword is a substring, floor at 0 (negatives can't push below zero). No external calls. Runs synchronously on every new item — it is the only score in v2.
 
-Pure function: lowercase title+description, sum weights of enabled rules whose keyword is a substring, floor at 0 (negatives can't push below zero). No external calls. Runs synchronously on every new job.
+### 5.3 Proposals on demand (lib/ai/) — supersedes the old ingest-time AI pipeline
 
-### 5.3 AI pipeline (lib/ai/pipeline.ts) — spec §7
+Nothing AI-related happens at ingest. When the user clicks Generate on a job page, `POST /api/jobs/[platform]/[id]/proposal` → `generateProposal()`:
 
-`loadAiContext()` loads Settings + Profile + **AI Memory** (the 5 most recent `APPLIED` jobs' proposals, `appliedAt desc`) + resolves the API key (Settings wins over `OPENROUTER_API_KEY` env).
+1. `findJob(platform, id)` + `buildPromptJob()` assemble title/description/keywordScore plus a platform-specific context block (WWR region/skills, Remotive salary/location, Himalayas timezone/salary, Mostaql budget/bids, Remote OK tags/salary).
+2. `loadProposalContext()` loads Settings + Profile + **AI Memory** (the 5 most recent `APPLIED` proposals across all platforms) + resolves the API key (Settings wins over `OPENROUTER_API_KEY` env).
+3. `resolveProposalModel(requested?)`: explicit pick validated against enabled `ProposalModel` rows; no pick → oldest enabled model; none at all → built-in default `openai/gpt-oss-20b:free`.
+4. The stored thread (`ProposalMessage` rows for this jobId+platform, failed assistant rows excluded) is replayed after an invisible context block that re-injects the listing every turn, so the thread itself stays human-readable.
+5. Empty message on a fresh thread → "Write a proposal for this job."; on an existing thread → "Rewrite the proposal.". Custom messages pass through verbatim.
+6. Every turn is persisted: user message first, then the assistant answer (`success=true`, model, latencyMs) or a failure row (`success=false`, errorMessage). On success `job.proposal` is refreshed; **a failed turn never destroys an existing draft**, and APPLIED/ARCHIVED statuses are preserved. Never throws — callers render the error.
 
-`buildSystemPrompt()` fills an editable template (Settings.systemPrompt or a default) with placeholders: `{{profile}}`, `{{recentProposals}}`, `{{feedPromptOverride}}`, `{{summaryInstructions}}`, `{{proposalInstructions}}`. `renderProfile()` serializes the Profile JSON fields; language rule (match posting language: EN/FR/AR) is baked into the default template.
+Prompts (`prompts.ts`): `buildSystemPrompt()` fills the editable template (Settings.systemPrompt or default) with `{{profile}}`, `{{recentProposals}}`, `{{feedPromptOverride}}`, `{{proposalInstructions}}` (Settings.proposalPrompt overrides just that block). The language rule (mirror EN/FR/AR posting language) is baked into the default template. Output is plain text — there is no JSON parsing anywhere anymore.
 
-`runPrompt()` tries primary model then fallback once on failure. Each attempt is a separate `callOpenRouter()` → `extractJson()` (tries raw JSON, then fenced blocks, then first `{...}` span) → `aiResponseSchema.parse()` (lenient: numeric-string score, clamps 0–100, requires non-empty summary/reasoning/proposal).
+**Free-tier reality:** OpenRouter `:free` slugs rotate/die. Dead model → failed assistant row with the 404 message. The fix is managing the roster in **Settings → Proposal Models** (`/api/settings/models`) — DB wins over seed/code defaults.
 
-`processJobWithAi()` orchestrates: persist **one `AiRun` per attempt** (never throws), then on success copy parsed fields to the Job and set `READY` (preserving `APPLIED`/`ARCHIVED` on regenerate); on failure set `AI_FAILED`.
+### 5.4 Telegram (lib/telegram/notify.ts)
 
-**Free-tier reality:** OpenRouter free models rotate/die; a dead `:free` slug → `AI_FAILED` with a 404 error stored. The fix is editing **Settings → AI** (models), not code — the DB row wins over code/seed defaults.
+`maybeNotifyJob(jobId, platform)` skips when: already `notified`, `ARCHIVED`, `keywordScore < threshold`, or no credentials resolved (Settings or `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID`). Then **atomically claims** via `updateMany({notified: false → true})` so concurrent checks can't double-send. On send failure it releases the claim so the next check retries — nothing is silently dropped. Message is MarkdownV2 — `formatter.ts` escapes every literal char (Telegram 400s on the first unescaped `.` `-` `(` `)`, …), URLs only escape `)` and `\`. The "Open in Looky" link uses `NEXT_PUBLIC_APP_URL` (fallback `APP_URL`, then `localhost:3000`). `/api/telegram/test` sends a synthetic test message.
 
-### 5.4 Telegram (lib/telegram/notify.ts) — spec §10
+### 5.5 Retention/archiving (lib/archive.ts + POST /api/maintenance/archive)
 
-`maybeNotifyJob(jobId)` skips when: no `aiScore`, already `notified`, below `telegramThreshold`, or no credentials. Then **atomically claims** via `updateMany({notified: false → true})` (concurrent check can't double-send). On send failure it releases the claim so the next check retries. Message is MarkdownV2 — `formatter.ts` escapes every literal char (Telegram 400s on the first unescaped `.` `-` `(` `)`, …), while URLs only escape `)` and `\`. The "Open in Looky" link uses `NEXT_PUBLIC_APP_URL` (fallback `APP_URL`, then `localhost:3000`).
-
-### 5.5 Retention/archiving (lib/archive.ts + POST /api/maintenance/archive) — Phase 7
-
-`runRetentionArchive()` archives jobs with `lastSeenAt` older than `historyRetentionDays`. **Deliberate deviation:** `APPLIED` jobs are never archived (they feed AI Memory and dashboard application stats). Manual, session-authenticated only.
+`runRetentionArchive()` archives jobs with `lastSeenAt` older than `historyRetentionDays` (null = keep forever). `APPLIED` jobs are never archived (they're application history, feed AI Memory, and drive dashboard stats); only NEW/IGNORED age out. Manual, session-authenticated only — also triggerable from Settings → General ("Run maintenance").
 
 ## 6. Auth (middleware.ts + lib/auth)
 
@@ -128,39 +130,41 @@ Pure function: lowercase title+description, sum weights of enabled rules whose k
 | Route | Methods | Notes |
 | ----- | ------- | ----- |
 | `/api/auth/login`, `/api/auth/logout` | POST | login: `{password}` |
-| `/api/cron/check` | POST | `Bearer $CRON_SECRET`, not session. maxDuration 300. |
-| `/api/jobs` | GET | Query: `status, platform, minAiScore, search, page, pageSize`. **Excludes ARCHIVED unless `status=ARCHIVED`** (lib/jobs.ts). |
-| `/api/jobs/:id` | GET, PATCH | PATCH: `{status: APPLIED|IGNORED}` (sets appliedAt/ignoreReason) and/or `{proposal}` draft edit. |
-| `/api/jobs/:id/regenerate` | POST | Re-runs AI, creates new AiRun, may notify. |
-| `/api/feeds`, `/api/feeds/:id`, `/api/feeds/test` | CRUD + POST | `platform` must be lowercase slug; dup platform → 409; delete blocked with jobs → 409. Test parses a URL live without saving. |
-| `/api/scoring`, `/api/scoring/:id` | CRUD | weight −1000..1000. |
-| `/api/settings` | GET, PATCH | GET returns Settings + Profile. **Secrets never returned** — only `*Configured` booleans. Empty string semantics: API key empty = keep; other optional fields empty = set null. |
+| `/api/cron/check` | POST | `Bearer $CRON_SECRET`, not session. Runs all six pipelines + backfill. |
+| `/api/jobs` | GET | Query: `platform` (**required**), optional `status, minScore, search, publishedAfter, page, pageSize`. **Excludes ARCHIVED unless `status=ARCHIVED`**; applies each platform's freshness ceiling (lib/jobs.ts). Returns serialized `{jobs, total, page, pageSize}`. |
+| `/api/jobs/[platform]/[id]` | PATCH | `{status?: APPLIED\|IGNORED}` (sets appliedAt/ignoreReason) and/or `{proposal}` draft edit. |
+| `/api/jobs/[platform]/[id]/proposal` | POST | `{message?, model?}` → one conversational turn (§5.3). Empty thread = initial generation; existing thread = refinement. |
+| `/api/feeds`, `/api/feeds/:id`, `/api/feeds/test` | CRUD + POST | Baaeed/WWR RSS registry. `platform` must be lowercase slug; dup platform → 409; delete blocked with jobs → 409. Test parses a URL live without saving. |
+| `/api/scoring`, `/api/scoring/:id` | CRUD | Global keyword rules, weight −1000..1000. |
+| `/api/settings` | GET, PATCH | GET returns Settings + Profile. **Secrets never returned** — only `openRouterApiKeyConfigured` / `telegramBotTokenConfigured` / `telegramChatIdConfigured` booleans. PATCH semantics: non-empty API key = set, empty/absent = keep; prompts/telegram fields empty string = clear to null. |
+| `/api/settings/models` | GET, POST, PATCH, DELETE | Manage `ProposalModel` rows. POST `{model}` (slug regex, dup → 409); PATCH `{id, enabled}`; DELETE `?id=`. |
+| `/api/settings/test-prompt` | POST | `{sampleDescription, model?}` runs the current proposal prompts against pasted text, returns raw output + model + latencyMs, writes nothing. |
 | `/api/profile` | PATCH | Partial upsert; empty strings/rows normalized to null. |
-| `/api/settings/test-prompt` | POST | Runs current prompts against a sample description, returns parsed JSON, writes nothing. |
 | `/api/telegram/test` | POST | Sends a test notification, writes nothing. |
-| `/api/stats/overview`, `/api/stats/discovered-30d`, `/api/stats/applications-by-platform` | GET | Dashboard data. |
-| `/api/maintenance/archive` | POST | Manual retention trigger (Phase 7). |
+| `/api/stats/overview`, `/api/stats/discovered-30d`, `/api/stats/applications-by-platform` | GET | Dashboard data. Overview: `newJobs` (status NEW), `notified` (notified ∧ score ≥ threshold), `appliedThisWeek`, per-platform thresholds. |
+| `/api/maintenance/archive` | POST | Manual retention trigger. |
 
 Conventions: zod validation on every body/query, first issue message on 400, `P2025` caught for 404s, `dynamic = "force-dynamic"` on all routes.
 
 ## 8. UI conventions
 
 - **Pages are async server components** that fetch via Prisma directly and pass serialized props to client components; `export const dynamic = "force-dynamic"` on data pages (dates → ISO strings before crossing to client).
-- **Client components** (`"use client"`) do all mutations via `fetch` to the API above and `router.refresh()` to re-fetch server data. Examples: `jobs-table.tsx`, `job-detail-actions.tsx`, all `settings/*-form*.tsx`.
-- **Settings tabs** are separate routes under `/settings/:tab` (a tab shell with Link-based triggers). Each tab page reads the Settings row and renders a client form that PATCHes `/api/settings` (or `/api/profile`). "Leave blank to keep" pattern for secrets.
-- **Dark mode:** root layout reads `Settings.darkMode` and renders `.dark` on `<html>` (async layout, `force-dynamic`). Client toggles (`dark-mode-toggle.tsx`, General switch) flip the class immediately and PATCH `/api/settings`. `.dark` CSS variables already exist in globals.css — new UI should use Tailwind `dark:` variants.
+- **Client components** (`"use client"`) do all mutations via `fetch` to the API above and `router.refresh()` to re-fetch server data. Examples: `jobs-table.tsx`, `proposal-panel.tsx`, all `settings/*-form*.tsx` and `settings/proposal-models-manager.tsx`.
+- **Job detail page** shows the listing, keyword score badge, notified flag, editable proposal draft + Save + Mark Applied/Ignored, and the `ProposalPanel` (model picker over enabled ProposalModel rows, custom-message box, thread view, reply input).
+- **Settings tabs** are separate routes under `/settings/:tab` (tab shell with Link-based triggers). Each tab page reads the Settings row and renders a client form that PATCHes `/api/settings` (or `/api/profile`, or `/api/settings/models`). "Leave blank to keep" pattern for secrets.
+- **Dark mode:** root layout reads `Settings.darkMode` and renders `.dark` on `<html>` (async layout, `force-dynamic`). Client toggles flip the class immediately and PATCH `/api/settings`.
 - shadcn/ui + `cn()` from `lib/utils.ts`. Icons from `lucide-react`.
 
 ## 9. Configuration & deployment
 
-- **Settings row beats env vars beats code defaults.** AI models, Telegram credentials, thresholds, retention — if a `Settings` row exists it wins. Check the DB row before "fixing" defaults in code.
+- **Settings row beats env vars beats code defaults.** API key, Telegram credentials, thresholds, temperature/tokens, retention — if the `Settings` row has a value it wins. Check the DB row before "fixing" defaults in code.
 - **Env vars** (see .env.example + roadmap_progress.md environments table): `DATABASE_URL` (Neon, used by runtime + `prisma migrate` + seed via prisma.config.ts — `DIRECT_URL` is documented but **not referenced anywhere in code**), `APP_PASSWORD_HASH`, `SESSION_SECRET`, `CRON_SECRET`, `OPENROUTER_API_KEY` (bootstrap; Settings can override), `TELEGRAM_BOT_TOKEN`/`TELEGRAM_CHAT_ID` (bootstrap), `NEXT_PUBLIC_APP_URL` (deep links). `CRON_SECRET` must match across local/Vercel/GitHub Actions exactly.
-- **Neon:** the app runs on a single `DATABASE_URL` (Neon pooled string works for runtime, migrate, and seed). The old "pooled vs direct" guidance and `DIRECT_URL` predate the Prisma 7 driver-adapter migration — the code no longer uses `DIRECT_URL`.
+- **Neon:** the app runs on a single `DATABASE_URL` (Neon pooled string works for runtime, migrate, and seed).
 - **Deploy:** push to `main` → Vercel auto-deploys. Vercel needs `"postinstall": "prisma generate"` (already set) or the build fails on missing Prisma exports. Fresh env: `npx prisma migrate deploy && npx prisma db seed`.
-- **Scheduler:** `.github/workflows/check.yml` (schedule `*/10`, `workflow_dispatch`). Only picked up once on the default branch. Uses `vars.APP_URL` + `secrets.CRON_SECRET`.
+- **Scheduler:** `.github/workflows/check.yml` (hourly `0 * * * *` UTC, `workflow_dispatch`). Only picked up once on the default branch. Uses `vars.APP_URL` + `secrets.CRON_SECRET`.
 
 ## 10. Verification & code quality
 
 - Commands: `npm run lint` (eslint), `npx tsc --noEmit`, `npm run build`. All must pass before considering work done.
-- Local testing: `npm install` → `npm run dev` → log in with `looky-admin` → `curl -X POST http://localhost:3000/api/cron/check -H "Authorization: Bearer <CRON_SECRET>"`.
+- Local testing: `npm install` → `npm run dev` → log in → `curl -X POST http://localhost:3000/api/cron/check -H "Authorization: Bearer <CRON_SECRET>"`.
 - Don't add comments unless the surrounding code style calls for them; the codebase uses explanatory doc-comments at module/function level, not line noise.

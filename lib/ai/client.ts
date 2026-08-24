@@ -1,14 +1,19 @@
-// OpenRouter client wrapper (Architecture spec §7.3). Free models frequently
-// wrap the response in markdown fences or append trailing text, so parsing is
-// defensive: try raw JSON, then fenced blocks, then the first {...} span.
+// OpenRouter client wrapper. Pipeline v2 generates proposals on demand from
+// the job page as a conversation, so the call takes a full multi-turn message
+// array instead of a fixed system/user pair. Responses are plain text — no
+// JSON extraction needed anymore.
 
 const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+
+export interface OpenRouterMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
 
 export interface OpenRouterCall {
   model: string;
   apiKey: string;
-  systemPrompt: string;
-  userPrompt: string;
+  messages: OpenRouterMessage[];
   temperature: number;
   maxTokens: number;
 }
@@ -29,10 +34,7 @@ export async function callOpenRouter(call: OpenRouterCall): Promise<OpenRouterRe
     },
     body: JSON.stringify({
       model: call.model,
-      messages: [
-        { role: "system", content: call.systemPrompt },
-        { role: "user", content: call.userPrompt },
-      ],
+      messages: call.messages,
       temperature: call.temperature,
       max_tokens: call.maxTokens,
     }),
@@ -50,38 +52,5 @@ export async function callOpenRouter(call: OpenRouterCall): Promise<OpenRouterRe
     throw new Error("OpenRouter returned an empty response");
   }
 
-  return { raw, latencyMs: Date.now() - started };
-}
-
-export function extractJson(raw: string): unknown {
-  const trimmed = raw.trim();
-
-  const tryParse = (text: string): unknown | undefined => {
-    try {
-      return JSON.parse(text);
-    } catch {
-      return undefined;
-    }
-  };
-
-  const direct = tryParse(trimmed);
-  if (direct !== undefined) return direct;
-
-  // Strip a single markdown code fence (with or without a language tag).
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fenced) {
-    const fromFence = tryParse(fenced[1].trim());
-    if (fromFence !== undefined) return fromFence;
-  }
-
-  // Last resort: the first balanced-looking object span. A trailing garbage
-  // token often breaks JSON.parse; slicing the outer braces usually rescues it.
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start !== -1 && end > start) {
-    const fromSpan = tryParse(trimmed.slice(start, end + 1));
-    if (fromSpan !== undefined) return fromSpan;
-  }
-
-  throw new Error("AI response was not valid JSON");
+  return { raw: raw.trim(), latencyMs: Date.now() - started };
 }

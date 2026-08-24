@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { loadAiContext, runPrompt } from "@/lib/ai/pipeline";
+import { loadProposalContext, resolveProposalModel } from "@/lib/ai/proposal";
+import { callOpenRouter } from "@/lib/ai/client";
 import { buildSystemPrompt, buildUserPrompt } from "@/lib/ai/prompts";
 
-// POST /api/settings/test-prompt (spec §8) — runs the current system/proposal
-// prompts against a pasted sample description and returns the parsed result.
-// Nothing is persisted: no Job, no AiRun.
+// POST /api/settings/test-prompt — runs the current proposal prompts against a
+// pasted sample description and returns the raw model output. Nothing is
+// persisted: no Job, no ProposalMessage.
 
 const testPromptSchema = z.object({
   sampleDescription: z.string().trim().min(1, "Sample description is required").max(20000),
+  model: z.string().trim().max(200).optional(),
 });
 
 export const dynamic = "force-dynamic";
@@ -23,12 +25,17 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const ctx = await loadAiContext();
+  const ctx = await loadProposalContext();
   if (!ctx.apiKey) {
     return NextResponse.json(
       { error: "No OpenRouter API key configured (set it in Settings → AI or the OPENROUTER_API_KEY env var)." },
       { status: 400 }
     );
+  }
+
+  const model = await resolveProposalModel(parsed.data.model);
+  if (parsed.data.model && !model) {
+    return NextResponse.json({ error: "The selected model is not available." }, { status: 400 });
   }
 
   const sampleJob = {
@@ -39,29 +46,44 @@ export async function POST(request: NextRequest) {
     keywordScore: 0,
   };
 
-  const systemPrompt = buildSystemPrompt({
-    settings: ctx.settings,
-    profile: ctx.profile,
-    feedPromptOverride: null,
-    recentProposals: ctx.recentProposals,
-  });
-  const userPrompt = buildUserPrompt(sampleJob);
+  try {
+    const result = await callOpenRouter({
+      model: model!,
+      apiKey: ctx.apiKey,
+      messages: [
+        {
+          role: "system",
+          content: buildSystemPrompt({
+            settings: ctx.settings,
+            profile: ctx.profile,
+            feedPromptOverride: null,
+            recentProposals: ctx.recentProposals,
+          }),
+        },
+        {
+          role: "user",
+          content: [
+            buildUserPrompt(sampleJob),
+            "",
+            "Write a proposal for this job.",
+          ].join("\n"),
+        },
+      ],
+      temperature: ctx.settings?.aiTemperature ?? 0.6,
+      maxTokens: ctx.settings?.aiMaxTokens ?? 1500,
+    });
 
-  const result = await runPrompt(ctx, systemPrompt, userPrompt);
-
-  if (!result.ok || !result.parsed) {
+    return NextResponse.json({
+      ok: true,
+      model,
+      latencyMs: result.latencyMs,
+      raw: result.raw,
+    });
+  } catch (error) {
     return NextResponse.json({
       ok: false,
-      error: result.error ?? "AI call failed",
-      model: result.model,
+      model,
+      error: error instanceof Error ? error.message : String(error),
     });
   }
-
-  return NextResponse.json({
-    ok: true,
-    model: result.model,
-    latencyMs: result.attempts.reduce((sum, a) => sum + a.latencyMs, 0),
-    parsed: result.parsed,
-    raw: result.raw,
-  });
 }

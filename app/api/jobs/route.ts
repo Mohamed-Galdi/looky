@@ -5,9 +5,6 @@ import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
 
 const jobStatuses = [
   "NEW",
-  "PROCESSING",
-  "AI_FAILED",
-  "READY",
   "APPLIED",
   "IGNORED",
   "ARCHIVED",
@@ -16,7 +13,7 @@ const jobStatuses = [
 const jobsQuerySchema = z.object({
   platform: z.string().trim().min(1),
   status: z.enum(jobStatuses).optional(),
-  minAiScore: z.coerce.number().int().min(0).optional(),
+  minScore: z.coerce.number().int().min(0).optional(),
   search: z.string().trim().optional(),
   publishedAfter: z.string().datetime().optional(),
   page: z.coerce.number().int().min(1).optional().default(1),

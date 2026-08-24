@@ -10,18 +10,12 @@ export default async function ThresholdsSettingsPage() {
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
 
   const initial: ThresholdsData = {
-    baaeedKeywordThreshold: settings?.baaeedKeywordThreshold ?? 30,
-    baaeedTelegramThreshold: settings?.baaeedTelegramThreshold ?? 70,
-    wwrKeywordThreshold: settings?.wwrKeywordThreshold ?? 30,
-    wwrTelegramThreshold: settings?.wwrTelegramThreshold ?? 70,
-    remotiveKeywordThreshold: settings?.remotiveKeywordThreshold ?? 30,
-    remotiveTelegramThreshold: settings?.remotiveTelegramThreshold ?? 70,
-    remoteokKeywordThreshold: settings?.remoteokKeywordThreshold ?? 30,
-  remoteokTelegramThreshold: settings?.remoteokTelegramThreshold ?? 70,
-    himalayasKeywordThreshold: settings?.himalayasKeywordThreshold ?? 30,
-    himalayasTelegramThreshold: settings?.himalayasTelegramThreshold ?? 70,
-    mostaqlKeywordThreshold: settings?.mostaqlKeywordThreshold ?? 30,
-    mostaqlTelegramThreshold: settings?.mostaqlTelegramThreshold ?? 70,
+    baaeedThreshold: settings?.baaeedThreshold ?? 30,
+    wwrThreshold: settings?.wwrThreshold ?? 30,
+    remotiveThreshold: settings?.remotiveThreshold ?? 30,
+    remoteokThreshold: settings?.remoteokThreshold ?? 30,
+    himalayasThreshold: settings?.himalayasThreshold ?? 30,
+    mostaqlThreshold: settings?.mostaqlThreshold ?? 30,
   };
 
   return <ThresholdsForm initial={initial} />;

@@ -11,7 +11,6 @@ export default async function GeneralSettingsPage() {
 
   const initial: GeneralSettingsData = {
     timezone: settings?.timezone ?? "Africa/Casablanca",
-    maxJobsPerCheck: settings?.maxJobsPerCheck ?? 10,
     historyRetentionDays: settings?.historyRetentionDays ?? null,
     darkMode: settings?.darkMode ?? false,
   };

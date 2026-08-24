@@ -9,7 +9,7 @@ import { isPlatformSlug, type PlatformSlug } from "@/lib/platforms/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/jobs/status-badge";
-import { JobDetailActions } from "@/components/jobs/job-detail-actions";
+import { ProposalPanel } from "@/components/jobs/proposal-panel";
 
 export const dynamic = "force-dynamic";
 
@@ -56,16 +56,17 @@ export default async function JobDetailPage({
     }
   }
 
-  const [aiRuns] = await Promise.all([
-    prisma.aiRun.findMany({
+  const [models, thread] = await Promise.all([
+    prisma.proposalModel.findMany({
+      where: { enabled: true },
+      orderBy: { createdAt: "asc" },
+      select: { id: true, model: true },
+    }),
+    prisma.proposalMessage.findMany({
       where: { platform, jobId: id },
-      orderBy: { createdAt: "desc" },
+      orderBy: { createdAt: "asc" },
     }),
   ]);
-
-  const latestRun = aiRuns[0];
-  const isProcessing = job.status === "PROCESSING";
-  const isFailed = job.status === "AI_FAILED";
 
   const originalUrl = jobUrl(job);
 
@@ -95,9 +96,6 @@ export default async function JobDetailPage({
         </p>
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Badge variant="secondary">Keyword score {job.keywordScore}</Badge>
-          {job.aiScore !== null && (
-            <Badge variant="secondary">AI score {job.aiScore}</Badge>
-          )}
         </div>
       </div>
 
@@ -206,61 +204,33 @@ export default async function JobDetailPage({
         </section>;
       })()}
 
-      {isProcessing && (
-        <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-          AI scoring is in progress — refresh shortly.
+      <section className="space-y-1">
+        <h2 className="text-sm font-medium">Original Description</h2>
+        <div
+          dir="auto"
+          className="prose prose-sm max-w-none whitespace-pre-wrap text-sm text-muted-foreground break-words [unicode-bidi:plaintext]"
+        >
+          {job.description}
         </div>
-      )}
-
-      {isFailed && (
-        <div className="flex flex-col gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-4">
-          <p className="text-sm font-medium text-destructive">AI processing failed</p>
-          <p className="text-sm text-muted-foreground">
-            {latestRun?.errorMessage ?? "Unknown error — check the AI run history."}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Use “Regenerate Proposal” below to retry.
-          </p>
-        </div>
-      )}
-
-      {!isProcessing && !isFailed && (
-        <>
-          <section className="space-y-1">
-            <h2 className="text-sm font-medium">Original Description</h2>
-            <div
-              dir="auto"
-              className="prose prose-sm max-w-none whitespace-pre-wrap text-sm text-muted-foreground break-words [unicode-bidi:plaintext]"
-            >
-              {job.description}
-            </div>
-          </section>
-
-          {job.summary !== null && (
-            <section className="space-y-1">
-              <h2 className="text-sm font-medium">AI Summary</h2>
-              <p dir="auto" className="whitespace-pre-wrap text-sm break-words [unicode-bidi:plaintext]">
-                {job.summary}
-              </p>
-            </section>
-          )}
-
-          {job.reasoning !== null && (
-            <section className="space-y-1">
-              <h2 className="text-sm font-medium">Why this scored high</h2>
-              <p
-                dir="auto"
-                className="whitespace-pre-wrap text-sm text-muted-foreground break-words [unicode-bidi:plaintext]"
-              >
-                {job.reasoning}
-              </p>
-            </section>
-          )}
-        </>
-      )}
+      </section>
 
       <section className="flex flex-col gap-2">
-        <JobDetailActions platform={platform} jobId={job.id} status={job.status} proposal={job.proposal} />
+        <ProposalPanel
+          platform={platform}
+          jobId={job.id}
+          status={job.status}
+          proposal={job.proposal}
+          models={models}
+          messages={thread.map((m) => ({
+            id: m.id,
+            role: m.role,
+            content: m.content,
+            model: m.model,
+            success: m.success,
+            errorMessage: m.errorMessage,
+            createdAt: m.createdAt.toISOString(),
+          }))}
+        />
       </section>
 
       <div>
@@ -271,33 +241,6 @@ export default async function JobDetailPage({
           </a>
         </Button>
       </div>
-
-      {aiRuns.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-sm font-medium">AI run history</h2>
-          <div className="flex flex-col gap-2">
-            {aiRuns.map((run) => (
-              <div
-                key={run.id}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm"
-              >
-                <Badge variant={run.success ? "secondary" : "destructive"}>
-                  {run.success ? "Success" : "Failed"}
-                </Badge>
-                <span className="font-mono text-xs">{run.model}</span>
-                <span className="text-muted-foreground">{formatDate(run.createdAt)}</span>
-                {run.parsedScore !== null && <span>Score {run.parsedScore}</span>}
-                <span className="text-muted-foreground">
-                  {run.latencyMs !== null ? `${run.latencyMs}ms` : "—"}
-                </span>
-                {run.errorMessage && (
-                  <span className="w-full text-xs text-destructive">{run.errorMessage}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
     </div>
   );
 }

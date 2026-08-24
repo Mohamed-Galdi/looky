@@ -5,8 +5,8 @@ import {
   BellRing,
   Gauge,
   GitPullRequestArrow,
+  MessageSquareText,
   Rss,
-  Sparkles,
   TableProperties,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,16 +24,7 @@ const STATUS_ROWS: { status: JobStatus; description: string }[] = [
   {
     status: "NEW",
     description:
-      "Just fetched from an RSS feed and passed the keyword threshold. Waiting to be scored by the AI.",
-  },
-  {
-    status: "PROCESSING",
-    description: "AI scoring in progress. Currently AI runs synchronously, so you won't usually see this.",
-  },
-  {
-    status: "READY",
-    description:
-      "Scored successfully by the AI — it now has a score, summary, and proposal. This is the state where you review and apply.",
+      "Fetched from a platform source and passed that platform's keyword threshold — waiting for your review. If it scored high enough you already got a Telegram ping.",
   },
   {
     status: "APPLIED",
@@ -42,12 +33,7 @@ const STATUS_ROWS: { status: JobStatus; description: string }[] = [
   {
     status: "IGNORED",
     description:
-      "Below the keyword threshold (auto) or ignored by you manually. Hidden from the default view.",
-  },
-  {
-    status: "AI_FAILED",
-    description:
-      "The AI call failed (bad model, quota, timeout…). The error is stored — use Regenerate to retry.",
+      "Scored below its platform threshold (automatic, reason \"low_score\") or ignored by you manually. Hidden from the default view.",
   },
   {
     status: "ARCHIVED",
@@ -59,8 +45,8 @@ const STATUS_ROWS: { status: JobStatus; description: string }[] = [
 const PIPELINE_STEPS = [
   {
     icon: Rss,
-    title: "Fetch feeds",
-    text: "Every hour a scheduler calls the check endpoint, which pulls the latest items from all enabled feeds.",
+    title: "Fetch sources",
+    text: "Every hour a scheduler calls the check endpoint, which pulls the latest items from each platform's source — RSS feeds, public APIs, or scraped listings.",
   },
   {
     icon: TableProperties,
@@ -70,22 +56,22 @@ const PIPELINE_STEPS = [
   {
     icon: Gauge,
     title: "Keyword scoring",
-    text: "Each item is scored against your scoring rules. Items below the keyword threshold are ignored.",
-  },
-  {
-    icon: Sparkles,
-    title: "AI scoring",
-    text: "Above-threshold jobs run through the AI pipeline, which generates a score, summary, and proposal based on your profile.",
+    text: "Each item is scored against your global scoring rules. Items below their platform's threshold are stored as Ignored and never bother you.",
   },
   {
     icon: BellRing,
-    title: "Notify",
-    text: "If the AI score reaches the Telegram threshold, you get exactly one message — never a duplicate.",
+    title: "Store & notify",
+    text: "Above-threshold jobs are stored as New and ping Telegram immediately — no AI is spent at ingest. Each job notifies exactly once.",
   },
   {
     icon: GitPullRequestArrow,
     title: "You review",
-    text: "Review the ready jobs, read the summary and proposal, then mark them applied or ignored.",
+    text: "Open the jobs you care about, read the listing, and decide whether they're worth pursuing.",
+  },
+  {
+    icon: MessageSquareText,
+    title: "Generate proposals on demand",
+    text: "On the job page, pick one of the free models managed in Settings → Proposal Models and generate a proposal. Refine it conversationally, then apply on the platform yourself.",
   },
 ];
 
@@ -128,8 +114,9 @@ export default function DocsPage() {
             </TableBody>
           </Table>
           <p className="mt-4 text-sm text-muted-foreground">
-            The happy path is <strong className="font-medium text-foreground">New → Ready → Applied</strong>{" "}
-            (or → Ignored). Everything else is a waiting or dead-end state.
+            The happy path is{" "}
+            <strong className="font-medium text-foreground">New → Applied</strong> (or →
+            Ignored). Everything else is a waiting or dead-end state.
           </p>
         </CardContent>
       </Card>
@@ -138,7 +125,7 @@ export default function DocsPage() {
         <CardHeader>
           <CardTitle>The pipeline</CardTitle>
           <CardDescription>
-            How a job goes from an RSS item to a ready proposal.
+            How a job goes from a platform listing to a sent proposal.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -163,21 +150,22 @@ export default function DocsPage() {
         <Card>
           <CardHeader>
             <CardTitle>Scoring</CardTitle>
-            <CardDescription>Two scores drive every decision.</CardDescription>
+            <CardDescription>One score drives every decision.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 text-sm text-muted-foreground">
             <div>
               <p className="font-medium text-foreground">Keyword score</p>
               <p>
                 The sum of your enabled scoring rules matched against the job title and description.
-                Below the keyword threshold, a job is ignored and never reaches the AI.
+                It&apos;s computed once at ingest: at or above the platform&apos;s threshold the job
+                is kept as New and you get pinged; below it the job goes straight to Ignored.
               </p>
             </div>
             <div>
-              <p className="font-medium text-foreground">AI score</p>
+              <p className="font-medium text-foreground">Per-platform thresholds</p>
               <p>
-                A 0–100 score generated by the AI model from your profile and the job content. It
-                decides whether you get a Telegram notification and how highly a job ranks.
+                Each platform has its own notify threshold (Settings → Thresholds), because a score
+                of 30 means different things on Mostaql than on Remote OK.
               </p>
             </div>
           </CardContent>
@@ -190,10 +178,11 @@ export default function DocsPage() {
           </CardHeader>
           <CardContent className="space-y-4 text-sm text-muted-foreground">
             <div>
-              <p className="font-medium text-foreground">Threshold</p>
+              <p className="font-medium text-foreground">Thresholds</p>
               <p>
-                Configured in Settings → Telegram. When a job&apos;s AI score first reaches the
-                threshold, you get one message with the summary and a deep link to open the job.
+                Configured per platform in Settings → Thresholds. When a new job&apos;s keyword
+                score first reaches its platform threshold, you get one message with the title and a
+                deep link to open the job.
               </p>
             </div>
             <div>
@@ -206,8 +195,9 @@ export default function DocsPage() {
             <div>
               <p className="font-medium text-foreground">Backfill</p>
               <p>
-                Jobs that crossed the threshold before Telegram was configured are backfilled by the
-                next check run (up to 10 per run), so nothing is silently dropped.
+                Jobs that qualify but weren&apos;t notified yet — for example after lowering a
+                threshold or before Telegram was configured — are backfilled by the next check run
+                (a few per platform per run), so nothing is silently dropped.
               </p>
             </div>
           </CardContent>
@@ -227,8 +217,8 @@ export default function DocsPage() {
               <p className="font-medium text-foreground">How it works</p>
               <p>
                 Set <strong className="font-medium">History retention (days)</strong> in{" "}
-                Settings → General. A job is archived when it hasn&apos;t been seen in the feed for
-                longer than that window — meaning the listing has effectively vanished. Leave it
+                Settings → General. A job is archived when it hasn&apos;t been seen in its source
+                for longer than that window — meaning the listing has effectively vanished. Leave it
                 empty to keep everything forever.
               </p>
             </div>
@@ -245,7 +235,7 @@ export default function DocsPage() {
             <div>
               <p className="font-medium text-foreground">Nothing is deleted</p>
               <p>
-                Archiving only flips the status to Archived — the job and all its AI history stay in
+                Archiving only flips the status to Archived — the job and its proposal thread stay in
                 the database, queryable under the Archived filter but hidden from default views.
               </p>
             </div>
@@ -254,7 +244,7 @@ export default function DocsPage() {
               <p>
                 Jobs you marked as applied are never auto-archived, because they&apos;re your
                 application history and feed the AI memory and dashboard stats. Only
-                New/Processing/AI failed/Ready/Ignored jobs past the window get archived.
+                New/Ignored jobs past the window get archived.
               </p>
             </div>
           </div>

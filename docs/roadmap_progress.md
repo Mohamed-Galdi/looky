@@ -6,11 +6,11 @@ Status log for [roadmap.md](roadmap.md). Each phase records what was done, how i
 
 ## Current status
 
-- **Phases 0–7 complete and verified.** Phase 7 (Profile editor, General tab, retention, dark mode) is implemented and verified locally — it deploys on the next push to `main` (Vercel auto-deploys).
+- **Pipeline v2 ("notify-first, manual proposals") implemented and verified** — see the v2 entry at the bottom of this file and [pipeline_v2_notify_first.md](pipeline_v2_notify_first.md). No AI runs at ingest anymore: above-threshold jobs ping Telegram immediately and wait as `NEW`; proposals are generated on demand from the job page with a user-picked free model.
 - **Live in production:** https://looky-jobs.vercel.app (Vercel, branch `main`, auto-deploys on push). `NEXT_PUBLIC_APP_URL` is set there — the "Open in Looky" deep link in Telegram messages is correct.
-- **Scheduled check running:** GitHub Actions "Check feeds" workflow runs every hour → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsAiProcessed":N,...}`.
-- **AI pipeline live:** new above-threshold jobs are AI-scored on ingest (primary `openai/gpt-oss-20b:free`, fallback `nvidia/nemotron-3-super-120b-a12b:free`). All 18 jobs previously stuck `AI_FAILED` were reprocessed to `READY`.
+- **Scheduled check running:** GitHub Actions "Check feeds" workflow runs hourly → `POST /api/cron/check` with `CRON_SECRET` bearer → returns `{"ok":true,"jobsNotified":N,...}`.
 - **Telegram live:** test notification delivered end-to-end to a private chat. Bot token/chat ID live in the Settings row (survives redeploys, no env vars needed in prod).
+- **Phases 0–7 below describe the pre-v2 architecture** (AI-on-ingest, `Job`/`AiRun`, `PROCESSING/READY/AI_FAILED` statuses). Kept as history; the data model and flow descriptions there are superseded.
 
 ## Testing any phase locally
 
@@ -39,10 +39,10 @@ Shared steps; per-phase sections below only add phase-specific steps.
 
 - **bcrypt `$` escaping differs by environment.** Next.js's *local* env loader expands `$VAR` and silently truncates a bcrypt hash (every login → 401), so local `.env` must escape each `$` as `\$`. On Vercel there is **no** expansion — env vars are injected verbatim — so the value must be the raw hash with **no backslashes and no quotes**. Importing the local `.env` file into Vercel copies the `\$` sequences (and quotes) and breaks login — this was the actual production incident. If login 401s on Vercel, fix `APP_PASSWORD_HASH` (and strip quotes from `CRON_SECRET`/`SESSION_SECRET`).
 - **Vercel needs `"postinstall": "prisma generate"`** in `package.json`: Vercel's fresh `npm install` never runs `prisma generate`, so the build fails with `Module "@prisma/client" has no exported member …`. This fix is in place.
-- **Free OpenRouter model roster rotates.** `:free` slugs go 404 (OpenRouter: "unavailable for free, use the paid slug"). Live failures showed `deepseek/deepseek-r1:free` and `meta-llama/llama-3.3-70b-instruct:free` are dead. If `jobsAiFailed` spikes, check **Settings → AI** — the DB `Settings.aiModel`/`aiFallbackModel` row overrides code defaults.
-- **Settings row overrides defaults.** Code defaults (`lib/ai/pipeline.ts`, `prisma/schema.prisma`, `prisma/seed.ts`) apply only when `Settings` has no value. When you want to change the live model, edit Settings (or the DB) — a code change alone won't take effect if a row is set.
-- **Fresh environment:** `npx prisma migrate deploy`, then `npx prisma db seed` (seeds Settings + Profile + default scoring rules).
-- **Prisma 6 is pinned on purpose** — the spec schema uses `prisma-client-js` + `directUrl`, which Prisma 7 removed.
+- **Free OpenRouter model roster rotates.** `:free` slugs go 404 (OpenRouter: "unavailable for free, use the paid slug"). Dead slugs now surface as failed assistant rows in the job's proposal thread — the fix is managing the roster in **Settings → Proposal Models** (`/api/settings/models`); there is no hardcoded list and no `Settings.aiModel` anymore.
+- **Settings row overrides defaults.** Code defaults (thresholds, temperature/tokens, prompt templates) apply only when `Settings` has no value. Change live behavior via Settings — a code change alone won't take effect if a row is set.
+- **Fresh environment:** `npx prisma migrate deploy`, then `npx prisma db seed` (seeds Settings + Profile + default ProposalModel rows + scoring rules + Baaeed/WWR feeds).
+- **Prisma 7.9 with driver adapters** — runtime uses `@prisma/adapter-pg` via `lib/db/prisma.ts`; config lives in `prisma.config.ts`. The old "Prisma 6 pinned" note predates the Prisma 7 migration.
 
 ---
 
@@ -193,3 +193,31 @@ Shared steps; per-phase sections below only add phase-specific steps.
 - **Dark mode is DB-persisted, not a cookie** — it follows you across devices. That makes the root layout async + `force-dynamic` (it queries `Settings` per request). Side effect: `/login` is now dynamic SSR instead of static — harmless for a single-user app, but every page render does one extra tiny `Settings` query.
 - **The two dark-mode toggles are independent components** sharing the same PATCH call. If you ever change the Settings API's shape for `darkMode`, update both `components/dark-mode-toggle.tsx` and the General form's `toggleDarkMode`.
 - **Zod 4 `z.record` needs both key and value types** (`z.record(z.string(), z.string())`) — a one-arg call type-errors. Relevant if you add more JSON-shaped settings rows later.
+
+## Pipeline v2 — Notify-First & Manual Proposals — ✅ Done & verified
+
+**Objective:** stop burning OpenRouter budget scoring every above-threshold job automatically, and put the human back in the loop before any proposal is written. Full rationale and design decisions in [pipeline_v2_notify_first.md](pipeline_v2_notify_first.md).
+
+- **Schema (migration `20260824000000_pipeline_v2_notify_first`, hand-written):**
+  - `JobStatus` narrowed to `NEW/APPLIED/IGNORED/ARCHIVED`; the migration **remaps `PROCESSING/AI_FAILED/READY → NEW` before** altering the Postgres enum type (values cannot be dropped while rows use them).
+  - All six platform tables drop `aiScore`/`summary`/`reasoning`; `proposal`, `keywordScore`, `notified` stay.
+  - `Settings`: drop `aiModel`, `aiFallbackModel`, `summaryPrompt`, `maxJobsPerCheck`; the 12 keyword/telegram threshold columns collapse into 6 `<platform>Threshold` columns, backfilled from the old keyword thresholds.
+  - `AiRun` dropped; `ProposalMessage` (per-job conversation) + `ProposalModel` (free-model roster) added. Seed inserts `openai/gpt-oss-20b:free` + `nvidia/nemotron-3-super-120b-a12b:free`.
+- **Cron (`app/api/cron/check/route.ts`):** six independent platform pipelines; per item dedupe → freshness gate → `scoreJob()` → store `NEW` or `IGNORED/low_score` → immediate `maybeNotifyJob()` for above-threshold jobs (no AI calls at all). Backfill sweep after all pipelines (`take 5/platform`). Response counters lose the AI ones, gain `jobsStaleSkipped`.
+- **Proposal backend (`lib/ai/`):** `client.ts` takes a plain `messages[]` array (no JSON extraction); `proposal.ts` implements conversational generation — thread replayed from `ProposalMessage`, listing re-injected invisibly each turn, failed turns recorded without touching an existing draft, `job.proposal` updated on success. Model resolved against enabled `ProposalModel` rows (explicit pick validated, else oldest enabled, else built-in default).
+- **API:** `POST /api/jobs/[platform]/[id]/proposal` (`{message?, model?}`); `/api/settings/models` GET/POST/PATCH/DELETE; regenerate route deleted; Test Prompt repointed at the proposal prompt (returns raw text + model + latencyMs); `/api/settings` PATCH carries the new threshold fields.
+- **UI:** job detail gets `ProposalPanel` (model picker, custom-message box, thread view, reply input) alongside the editable draft + Mark Applied/Ignored; Settings → Thresholds has one field per platform; Settings → AI gains the Proposal Models manager; jobs table loses the AI Score column and dead statuses; dashboard "Avg AI score" card replaced with "Notified"; in-app docs page rewritten for v2.
+
+| Acceptance criterion | Status |
+| -------------------- | ------ |
+| Migration applies cleanly to data containing READY/AI_FAILED rows (remap before enum narrowing) | ✅ applied to production Neon DB |
+| Post-migration schema matches `schema.prisma` exactly | ✅ (`prisma migrate diff` → "No difference detected") |
+| Seed populates default ProposalModel rows + refreshed Settings | ✅ |
+| `npm run lint` / `npx tsc --noEmit` / `npm run build` | ✅ all pass (34 routes compile) |
+
+### Phase-specific gotchas
+
+- **Enum narrowing needs a hand-written migration.** Prisma's auto-generated diff drops enum values without remapping rows first, which fails on live data — write the `UPDATE … SET status='NEW' WHERE status IN (...)` statements yourself before `ALTER TYPE`. See the migration file for the exact ordering.
+- **`prisma migrate dev` refuses non-interactive shells when destructive-change warnings exist** (CI/agent environments). Apply a reviewed migration with `npx prisma migrate deploy` instead, then confirm parity with `npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma`.
+- **Stale `.next` types break `tsc --noEmit` after deleting routes** (e.g. the removed regenerate route lingering in `.next/types/validator.ts`) — clear `.next` and re-run.
+- **Threshold semantics changed, not just count.** Pre-v2 there was a keyword threshold (ingest gate) *and* a Telegram threshold (AI-score gate). V2's single `<platform>Threshold` gates both storing as `NEW` vs `IGNORED` *and* notifying, keyed on `keywordScore`. Lowering it backfills pings for older qualifying jobs on the next check.

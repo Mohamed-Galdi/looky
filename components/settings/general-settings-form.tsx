@@ -17,7 +17,6 @@ import {
 
 export interface GeneralSettingsData {
   timezone: string;
-  maxJobsPerCheck: number;
   historyRetentionDays: number | null;
   darkMode: boolean;
 }
@@ -79,7 +78,6 @@ export function GeneralSettingsForm({ initial }: GeneralSettingsFormProps) {
 
     const payload = {
       timezone: form.timezone,
-      maxJobsPerCheck: form.maxJobsPerCheck,
       historyRetentionDays: retentionInput === "" ? null : Number(retentionInput),
     };
 
@@ -161,23 +159,6 @@ export function GeneralSettingsForm({ initial }: GeneralSettingsFormProps) {
             Used to render dates in the jobs table and dashboard.
           </p>
         </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="general-max-jobs">Maximum jobs per check</Label>
-          <Input
-            id="general-max-jobs"
-            type="number"
-            min="1"
-            max="1000"
-            value={form.maxJobsPerCheck}
-            onChange={(e) => update("maxJobsPerCheck", Number(e.target.value) || 1)}
-          />
-          <p className="text-xs text-muted-foreground">
-            Safety cap on AI calls in a single check run, protecting your daily OpenRouter quota.
-          </p>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
           <Label htmlFor="general-retention">History retention (days)</Label>
           <Input

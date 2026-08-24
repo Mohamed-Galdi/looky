@@ -1,23 +1,18 @@
 import { JobStatus } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { telegramThresholdFor } from "@/lib/platforms/types";
+import { thresholdFor, PLATFORMS } from "@/lib/platforms/types";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// Count jobs still awaiting review (not applied, not ignored/archived), across
-// all platforms. Covers the pre-AI states (NEW/PROCESSING/AI_FAILED) plus READY
-// once the AI pipeline exists — "New Jobs" means "needs my attention".
+// Dashboard overview (pipeline v2). "New Jobs" = stored jobs still awaiting a
+// human decision (status NEW). "Notified" = jobs that pinged Telegram (score
+// ≥ the platform threshold). No AI score exists anymore at ingest.
 export async function getStatsOverview() {
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
-  const baaeedThreshold = telegramThresholdFor(settings, "baaeed");
-  const wwrThreshold = telegramThresholdFor(settings, "wwr");
-  const remotiveThreshold = telegramThresholdFor(settings, "remotive");
-  const remoteokThreshold = telegramThresholdFor(settings, "remoteok");
-  const himalayasThreshold = telegramThresholdFor(settings, "himalayas");
-  const mostaqlThreshold = telegramThresholdFor(settings, "mostaql");
+  const thresholds = Object.fromEntries(
+    PLATFORMS.map((p) => [p, thresholdFor(settings, p)])
+  ) as Record<(typeof PLATFORMS)[number], number>;
 
-  const unreviewed = [JobStatus.NEW, JobStatus.PROCESSING, JobStatus.AI_FAILED, JobStatus.READY];
-  const since30d = new Date(Date.now() - 30 * DAY_MS);
   const startOfWeek = startOfWeekUtc();
 
   const [
@@ -27,45 +22,39 @@ export async function getStatsOverview() {
     remoteokNew,
     himalayasNew,
     mostaqlNew,
-    baaeedHigh,
-    wwrHigh,
-    remotiveHigh,
-    remoteokHigh,
-    himalayasHigh,
-    mostaqlHigh,
+    baaeedNotified,
+    wwrNotified,
+    remotiveNotified,
+    remoteokNotified,
+    himalayasNotified,
+    mostaqlNotified,
     baaeedApplied,
     wwrApplied,
     remotiveApplied,
     remoteokApplied,
     himalayasApplied,
     mostaqlApplied,
-    baaeedAvg,
-    wwrAvg,
-    remotiveAvg,
-    remoteokAvg,
-    himalayasAvg,
-    mostaqlAvg,
   ] = await Promise.all([
-    prisma.baaeedJob.count({ where: { status: { in: unreviewed } } }),
-    prisma.wwrJob.count({ where: { status: { in: unreviewed } } }),
-    prisma.remotiveJob.count({ where: { status: { in: unreviewed } } }),
-    prisma.remoteOkJob.count({ where: { status: { in: unreviewed } } }),
-    prisma.himalayasJob.count({ where: { status: { in: unreviewed } } }),
-    prisma.mostaqlJob.count({ where: { status: { in: unreviewed } } }),
+    prisma.baaeedJob.count({ where: { status: JobStatus.NEW } }),
+    prisma.wwrJob.count({ where: { status: JobStatus.NEW } }),
+    prisma.remotiveJob.count({ where: { status: JobStatus.NEW } }),
+    prisma.remoteOkJob.count({ where: { status: JobStatus.NEW } }),
+    prisma.himalayasJob.count({ where: { status: JobStatus.NEW } }),
+    prisma.mostaqlJob.count({ where: { status: JobStatus.NEW } }),
     prisma.baaeedJob.count({
-      where: { status: JobStatus.READY, aiScore: { gte: baaeedThreshold } },
+      where: { notified: true, keywordScore: { gte: thresholds.baaeed } },
     }),
     prisma.wwrJob.count({
-      where: { status: JobStatus.READY, aiScore: { gte: wwrThreshold } },
+      where: { notified: true, keywordScore: { gte: thresholds.wwr } },
     }),
     prisma.remotiveJob.count({
-      where: { status: JobStatus.READY, aiScore: { gte: remotiveThreshold } },
+      where: { notified: true, keywordScore: { gte: thresholds.remotive } },
     }),
     prisma.remoteOkJob.count({
-      where: { status: JobStatus.READY, aiScore: { gte: remoteokThreshold } },
+      where: { notified: true, keywordScore: { gte: thresholds.remoteok } },
     }),
-    prisma.himalayasJob.count({ where: { status: JobStatus.READY, aiScore: { gte: himalayasThreshold } } }),
-    prisma.mostaqlJob.count({ where: { status: JobStatus.READY, aiScore: { gte: mostaqlThreshold } } }),
+    prisma.himalayasJob.count({ where: { notified: true, keywordScore: { gte: thresholds.himalayas } } }),
+    prisma.mostaqlJob.count({ where: { notified: true, keywordScore: { gte: thresholds.mostaql } } }),
     prisma.baaeedJob.count({
       where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } },
     }),
@@ -80,72 +69,25 @@ export async function getStatsOverview() {
     }),
     prisma.himalayasJob.count({ where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } } }),
     prisma.mostaqlJob.count({ where: { status: JobStatus.APPLIED, appliedAt: { gte: startOfWeek } } }),
-    prisma.baaeedJob.aggregate({
-      _avg: { aiScore: true },
-      _count: { aiScore: true },
-      where: {
-        status: { in: [JobStatus.READY, JobStatus.APPLIED] },
-        firstSeenAt: { gte: since30d },
-      },
-    }),
-    prisma.wwrJob.aggregate({
-      _avg: { aiScore: true },
-      _count: { aiScore: true },
-      where: {
-        status: { in: [JobStatus.READY, JobStatus.APPLIED] },
-        firstSeenAt: { gte: since30d },
-      },
-    }),
-    prisma.remotiveJob.aggregate({
-      _avg: { aiScore: true },
-      _count: { aiScore: true },
-      where: {
-        status: { in: [JobStatus.READY, JobStatus.APPLIED] },
-        firstSeenAt: { gte: since30d },
-      },
-    }),
-    prisma.remoteOkJob.aggregate({
-      _avg: { aiScore: true },
-      _count: { aiScore: true },
-      where: {
-        status: { in: [JobStatus.READY, JobStatus.APPLIED] },
-        firstSeenAt: { gte: since30d },
-      },
-    }),
-    prisma.himalayasJob.aggregate({ _avg: { aiScore: true }, _count: { aiScore: true }, where: { status: { in: [JobStatus.READY, JobStatus.APPLIED] }, firstSeenAt: { gte: since30d } } }),
-    prisma.mostaqlJob.aggregate({ _avg: { aiScore: true }, _count: { aiScore: true }, where: { status: { in: [JobStatus.READY, JobStatus.APPLIED] }, firstSeenAt: { gte: since30d } } }),
   ]);
-
-  const baaeedScored = baaeedAvg._count.aiScore;
-  const wwrScored = wwrAvg._count.aiScore;
-  const remotiveScored = remotiveAvg._count.aiScore;
-  const remoteokScored = remoteokAvg._count.aiScore;
-  const himalayasScored = himalayasAvg._count.aiScore;
-  const mostaqlScored = mostaqlAvg._count.aiScore;
-  const totalScored = baaeedScored + wwrScored + remotiveScored + remoteokScored + himalayasScored + mostaqlScored;
-  const avgAiScore =
-    totalScored > 0
-      ? ((baaeedAvg._avg.aiScore ?? 0) * baaeedScored +
-          (wwrAvg._avg.aiScore ?? 0) * wwrScored +
-          (remotiveAvg._avg.aiScore ?? 0) * remotiveScored +
-          (remoteokAvg._avg.aiScore ?? 0) * remoteokScored +
-          (himalayasAvg._avg.aiScore ?? 0) * himalayasScored +
-          (mostaqlAvg._avg.aiScore ?? 0) * mostaqlScored) /
-        totalScored
-      : null;
 
   return {
     newJobs: baaeedNew + wwrNew + remotiveNew + remoteokNew + himalayasNew + mostaqlNew,
-    highScore: baaeedHigh + wwrHigh + remotiveHigh + remoteokHigh + himalayasHigh + mostaqlHigh,
+    notified:
+      baaeedNotified +
+      wwrNotified +
+      remotiveNotified +
+      remoteokNotified +
+      himalayasNotified +
+      mostaqlNotified,
     appliedThisWeek:
       baaeedApplied + wwrApplied + remotiveApplied + remoteokApplied + himalayasApplied + mostaqlApplied,
-    avgAiScore,
-    baaeedThreshold,
-    wwrThreshold,
-    remotiveThreshold,
-    remoteokThreshold,
-    himalayasThreshold,
-    mostaqlThreshold,
+    baaeedThreshold: thresholds.baaeed,
+    wwrThreshold: thresholds.wwr,
+    remotiveThreshold: thresholds.remotive,
+    remoteokThreshold: thresholds.remoteok,
+    himalayasThreshold: thresholds.himalayas,
+    mostaqlThreshold: thresholds.mostaql,
   };
 }
 

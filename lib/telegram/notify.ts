@@ -1,17 +1,18 @@
 import { prisma } from "@/lib/db/prisma";
 import type { PlatformSlug } from "@/lib/platforms/types";
-import { telegramThresholdFor } from "@/lib/platforms/types";
+import { thresholdFor } from "@/lib/platforms/types";
 import { resolveTelegramConfig, sendTelegramMessage } from "./client";
 import { formatJobNotification } from "./formatter";
 
-// Fires the Telegram notification for a job the first time its AI score meets
-// the platform's threshold (Architecture spec §10). Guarded by the `notified`
-// flag so a check never double-sends. If sending fails, `notified` is reverted
-// so the next check retries — the job is never silently dropped.
+// Fires the Telegram notification for a job the first time its keyword score
+// meets the platform's threshold (pipeline v2 — no AI at ingest). Guarded by
+// the `notified` flag so a check never double-sends. If sending fails,
+// `notified` is reverted so the next check retries — the job is never silently
+// dropped.
 //
 // Returns { sent, error } where `sent` is true only when a message was
-// actually dispatched. `skipped` is true when the job wasn't eligible (no
-// score, already notified, below threshold, or no credentials configured).
+// actually dispatched. `skipped` is true when the job wasn't eligible (already
+// notified, below threshold, or no credentials configured).
 
 export interface NotifyResult {
   sent: boolean;
@@ -24,7 +25,7 @@ export async function maybeNotifyJob(
   platform: PlatformSlug
 ): Promise<NotifyResult> {
   const settings = await prisma.settings.findUnique({ where: { id: 1 } });
-  const threshold = telegramThresholdFor(settings, platform);
+  const threshold = thresholdFor(settings, platform);
 
   const found =
     platform === "wwr"
@@ -39,11 +40,11 @@ export async function maybeNotifyJob(
               ? await prisma.mostaqlJob.findUnique({ where: { id: jobId } })
               : await prisma.baaeedJob.findUnique({ where: { id: jobId } });
 
-  if (!found || found.aiScore === null || found.notified) {
+  if (!found || found.notified || found.status === "ARCHIVED") {
     return { sent: false, skipped: true, error: null };
   }
 
-  if (found.aiScore < threshold) {
+  if (found.keywordScore < threshold) {
     return { sent: false, skipped: true, error: null };
   }
 
@@ -98,8 +99,7 @@ export async function maybeNotifyJob(
           title: found.title,
           company,
           url: found.url,
-          aiScore: found.aiScore,
-          summary: found.summary,
+          keywordScore: found.keywordScore,
           postedAt,
           detectedAt,
         },

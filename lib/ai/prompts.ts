@@ -1,17 +1,12 @@
 import type { Prisma } from "@prisma/client";
 
-// Prompt construction (Architecture spec §7.2). The system prompt is an editable
-// template stored on Settings (or the default below) with {{placeholders}} that
-// get filled at run time: the developer profile, recent proposals (AI Memory,
-// spec §7.6), and the platform prompt override.
-//
-// {{summaryInstructions}} / {{proposalInstructions}} let you override just the
-// summary or proposal instructions (Settings.summaryPrompt / proposalPrompt)
-// without rewriting the whole system prompt — the "Test Prompt" iteration loop.
+// Proposal prompt construction (pipeline v2). The system prompt is an editable
+// template stored on Settings (or the default below) with {{placeholders}}
+// filled at run time: the developer profile, recent proposals (AI Memory), and
+// the platform prompt override. Proposals are plain text — no JSON output.
 
-const DEFAULT_SYSTEM_PROMPT = `You are a freelance job-matching assistant. You will be given the profile
-of a freelance developer and a single job listing. Evaluate fit and produce
-a proposal in their voice.
+const DEFAULT_SYSTEM_PROMPT = `You are a freelance job-matching assistant helping a developer apply to a
+specific job listing. Write the proposal in their voice, ready to send.
 
 Language rule: write the proposal in the same language as the job posting.
 Support English, French, and Arabic. If the posting mixes languages, follow
@@ -25,19 +20,11 @@ the dominant language used in the posting.
 
 {{feedPromptOverride}}
 
-## Summary instructions
-{{summaryInstructions}}
-
 ## Proposal instructions
 {{proposalInstructions}}
 
-Respond with ONLY valid JSON matching this shape, no markdown fences:
-{
-  "ai_score": <integer 0-100>,
-  "summary": "<2-3 sentence plain summary of the job>",
-  "reasoning": "<why this score — 2-4 sentences, specific to this job>",
-  "proposal": "<the full proposal text, ready to send>"
-}`;
+Output ONLY the proposal text itself — no preamble, no explanations,
+no markdown code fences.`;
 
 export interface PromptProfileLike {
   aboutMe?: string | null;
@@ -114,7 +101,6 @@ export function renderProfile(profile: PromptProfileLike | null | undefined): st
 export interface BuildSystemPromptParams {
   settings: {
     systemPrompt?: string | null;
-    summaryPrompt?: string | null;
     proposalPrompt?: string | null;
   } | null;
   profile: PromptProfileLike | null | undefined;
@@ -137,19 +123,14 @@ export function buildSystemPrompt({
       ? recentProposals.map((p) => `---\n${p}`).join("\n\n")
       : "No previous proposals yet.";
 
-  const summaryInstructions =
-    settings?.summaryPrompt?.trim() ||
-    "Write a 2-3 sentence plain summary of the job (what it is, what they need, who it's for).";
-
   const proposalInstructions =
     settings?.proposalPrompt?.trim() ||
-    "Write the full proposal text, ready to send, in the same language as the job posting.";
+    "Write the full proposal text, ready to send, in the same language as the job posting. Keep it concise and specific to this listing.";
 
   return template
     .replaceAll("{{profile}}", profileText)
     .replaceAll("{{recentProposals}}", recentText)
     .replaceAll("{{feedPromptOverride}}", feedPromptOverride?.trim() || "")
-    .replaceAll("{{summaryInstructions}}", summaryInstructions)
     .replaceAll("{{proposalInstructions}}", proposalInstructions);
 }
 

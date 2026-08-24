@@ -56,9 +56,6 @@ export interface JobUpdateData {
   viewedAt?: Date | null;
   ignoreReason?: string | null;
   proposal?: string | null;
-  aiScore?: number | null;
-  summary?: string | null;
-  reasoning?: string | null;
 }
 
 export async function updateJob(
@@ -101,7 +98,7 @@ export async function countJobs(
 export interface ListJobsParams {
   platform: PlatformSlug;
   status?: string;
-  minAiScore?: number;
+  minScore?: number;
   search?: string;
   publishedAfter?: Date;
   page: number;
@@ -109,13 +106,13 @@ export interface ListJobsParams {
 }
 
 export async function listJobs(params: ListJobsParams) {
-  const { platform, status, minAiScore, search, publishedAfter, page, pageSize } = params;
+  const { platform, status, minScore, search, publishedAfter, page, pageSize } = params;
 
   const where: Prisma.BaaeedJobWhereInput = {
     // ARCHIVED is hidden from default views (spec §4.1) — only visible when
     // explicitly chosen via the status filter.
     ...(status ? { status: status as JobStatus } : { status: { not: "ARCHIVED" as JobStatus } }),
-    ...(typeof minAiScore === "number" ? { aiScore: { gte: minAiScore } } : {}),
+    ...(typeof minScore === "number" ? { keywordScore: { gte: minScore } } : {}),
     ...(search ? { title: { contains: search, mode: "insensitive" as const } } : {}),
   };
 
@@ -207,7 +204,6 @@ export interface JobsTableJob {
   publishedAt: string;
   lastSeenAt: string;
   keywordScore: number;
-  aiScore: number | null;
   status: JobStatus;
   notified: boolean;
   appliedAt: string | null;
@@ -224,7 +220,6 @@ export function serializeJob(platform: PlatformSlug, job: AnyJob): JobsTableJob 
     publishedAt: jobPublishedAt(job).toISOString(),
     lastSeenAt: job.lastSeenAt.toISOString(),
     keywordScore: job.keywordScore,
-    aiScore: job.aiScore,
     status: job.status,
     notified: job.notified,
     appliedAt: job.appliedAt?.toISOString() ?? null,

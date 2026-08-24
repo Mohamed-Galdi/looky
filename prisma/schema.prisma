@@ -1,8 +1,8 @@
 // Looky — Prisma schema
 // Platform-based architecture: each platform owns its jobs table and scoring
 // configuration. Baaeed/WWR keep their RSS fetching; Remotive/Remote OK/
-// Himalayas use their public APIs; Mostaql is scraped. Shared core (AI
-// pipeline, Telegram, archive) is driven by the `platform` discriminator.
+// Himalayas use their public APIs; Mostaql is scraped. Shared core (proposal
+// generation, Telegram, archive) is driven by the `platform` discriminator.
 
 datasource db {
   provider = "postgresql"
@@ -12,11 +12,11 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// Pipeline v2 (docs/pipeline_v2_notify_first.md): notify-first, manual
+// proposals. Ingest never calls AI — above-threshold jobs ping Telegram and
+// wait for a human review; proposals are generated on demand from the job page.
 enum JobStatus {
   NEW
-  PROCESSING
-  AI_FAILED
-  READY
   APPLIED
   IGNORED
   ARCHIVED
@@ -62,10 +62,7 @@ model WwrJob {
   firstSeenAt     DateTime  @default(now())
   lastSeenAt      DateTime  @default(now()) // bumped every check that still finds this item
   keywordScore    Int       @default(0)
-  aiScore         Int?
-  summary         String?   @db.Text
   proposal        String?   @db.Text
-  reasoning       String?   @db.Text
   status          JobStatus @default(NEW)
   ignoreReason    String? // "low_score" | "manual"
   notified        Boolean   @default(false)
@@ -83,33 +80,30 @@ model WwrJob {
 // to max 4 requests/day. `description` is the HTML-stripped text used by scoring
 // and the AI pipeline; `descriptionHtml` keeps the original listing content.
 model RemotiveJob {
-  id                          String    @id @default(cuid())
-  externalId                  String    @unique // Remotive's job id
-  title                       String
-  titleNormalized             String
-  companyName                 String?
-  url                         String    // original Remotive listing URL
-  companyLogo                 String?
-  category                    String?   // e.g. "Software Development", "Customer Service"
-  jobType                     String?   // "full_time", "contract", "part_time", "freelance", "internship"
-  salary                      String?   // e.g. "$40,000 - $50,000"
-  candidateRequiredLocation   String?   // e.g. "Worldwide", "USA only"
-  description                 String    @db.Text // HTML-stripped plain text for scoring/AI
-  descriptionHtml             String?   @db.Text // original HTML listing content
-  publishedAt                 DateTime
-  firstSeenAt                 DateTime  @default(now())
-  lastSeenAt                  DateTime  @default(now())
-  keywordScore                Int       @default(0)
-  aiScore                     Int?
-  summary                     String?   @db.Text
-  proposal                    String?   @db.Text
-  reasoning                   String?   @db.Text
-  status                      JobStatus @default(NEW)
-  ignoreReason                String?   // "low_score" | "manual"
-  notified                    Boolean   @default(false)
-  appliedAt                   DateTime?
-  viewedAt                    DateTime?
-  createdAt                   DateTime  @default(now())
+  id                        String    @id @default(cuid())
+  externalId                String    @unique // Remotive's job id
+  title                     String
+  titleNormalized           String
+  companyName               String?
+  url                       String // original Remotive listing URL
+  companyLogo               String?
+  category                  String? // e.g. "Software Development", "Customer Service"
+  jobType                   String? // "full_time", "contract", "part_time", "freelance", "internship"
+  salary                    String? // e.g. "$40,000 - $50,000"
+  candidateRequiredLocation String? // e.g. "Worldwide", "USA only"
+  description               String    @db.Text // HTML-stripped plain text for scoring/AI
+  descriptionHtml           String?   @db.Text // original HTML listing content
+  publishedAt               DateTime
+  firstSeenAt               DateTime  @default(now())
+  lastSeenAt                DateTime  @default(now())
+  keywordScore              Int       @default(0)
+  proposal                  String?   @db.Text
+  status                    JobStatus @default(NEW)
+  ignoreReason              String? // "low_score" | "manual"
+  notified                  Boolean   @default(false)
+  appliedAt                 DateTime?
+  viewedAt                  DateTime?
+  createdAt                 DateTime  @default(now())
 
   @@index([externalId])
   @@index([titleNormalized, publishedAt])
@@ -128,11 +122,11 @@ model RemoteOkJob {
   title           String
   titleNormalized String
   companyName     String?
-  url             String    // original Remote OK listing URL
-  applyUrl        String?   // direct application URL when it differs from url
+  url             String // original Remote OK listing URL
+  applyUrl        String? // direct application URL when it differs from url
   companyLogo     String?
   location        String?
-  tags            Json?     // string[] of tags from the API
+  tags            Json? // string[] of tags from the API
   salaryMin       Float?
   salaryMax       Float?
   description     String    @db.Text // HTML-stripped plain text for scoring/AI
@@ -141,12 +135,9 @@ model RemoteOkJob {
   firstSeenAt     DateTime  @default(now())
   lastSeenAt      DateTime  @default(now())
   keywordScore    Int       @default(0)
-  aiScore         Int?
-  summary         String?   @db.Text
   proposal        String?   @db.Text
-  reasoning       String?   @db.Text
   status          JobStatus @default(NEW)
-  ignoreReason    String?   // "low_score" | "manual"
+  ignoreReason    String? // "low_score" | "manual"
   notified        Boolean   @default(false)
   appliedAt       DateTime?
   viewedAt        DateTime?
@@ -160,42 +151,39 @@ model RemoteOkJob {
 // Himalayas jobs from the public backend API. `description` is plain text for
 // scoring/AI; the original HTML is retained for display/debugging.
 model HimalayasJob {
-  id                    String    @id @default(cuid())
-  externalId            String    @unique // Himalayas guid
-  title                 String
-  titleNormalized       String
-  companyName           String?
-  companySlug           String?
-  companyLogo           String?
-  url                   String
-  applicationLink       String?
-  employmentType        String?
-  locationRestrictions  Json?
-  timezoneRestriction   Json?
-  category              Json?
-  parentCategories      Json?
-  minSalary             Float?
-  maxSalary             Float?
-  salaryPeriod          String?
-  currency              String?
-  description           String    @db.Text
-  descriptionHtml       String?   @db.Text
-  excerpt               String?   @db.Text
-  publishedAt           DateTime
-  expiresAt             DateTime?
-  firstSeenAt           DateTime  @default(now())
-  lastSeenAt            DateTime  @default(now())
-  keywordScore          Int       @default(0)
-  aiScore               Int?
-  summary               String?   @db.Text
-  proposal              String?   @db.Text
-  reasoning             String?   @db.Text
-  status                JobStatus @default(NEW)
-  ignoreReason          String?
-  notified              Boolean   @default(false)
-  appliedAt             DateTime?
-  viewedAt              DateTime?
-  createdAt             DateTime  @default(now())
+  id                   String    @id @default(cuid())
+  externalId           String    @unique // Himalayas guid
+  title                String
+  titleNormalized      String
+  companyName          String?
+  companySlug          String?
+  companyLogo          String?
+  url                  String
+  applicationLink      String?
+  employmentType       String?
+  locationRestrictions Json?
+  timezoneRestriction  Json?
+  category             Json?
+  parentCategories     Json?
+  minSalary            Float?
+  maxSalary            Float?
+  salaryPeriod         String?
+  currency             String?
+  description          String    @db.Text
+  descriptionHtml      String?   @db.Text
+  excerpt              String?   @db.Text
+  publishedAt          DateTime
+  expiresAt            DateTime?
+  firstSeenAt          DateTime  @default(now())
+  lastSeenAt           DateTime  @default(now())
+  keywordScore         Int       @default(0)
+  proposal             String?   @db.Text
+  status               JobStatus @default(NEW)
+  ignoreReason         String?
+  notified             Boolean   @default(false)
+  appliedAt            DateTime?
+  viewedAt             DateTime?
+  createdAt            DateTime  @default(now())
 
   @@index([titleNormalized, publishedAt])
   @@index([status])
@@ -224,10 +212,7 @@ model MostaqlJob {
   firstSeenAt     DateTime  @default(now())
   lastSeenAt      DateTime  @default(now())
   keywordScore    Int       @default(0)
-  aiScore         Int?
-  summary         String?   @db.Text
   proposal        String?   @db.Text
-  reasoning       String?   @db.Text
   status          JobStatus @default(NEW)
   ignoreReason    String?
   notified        Boolean   @default(false)
@@ -255,10 +240,7 @@ model BaaeedJob {
   firstSeenAt     DateTime  @default(now())
   lastSeenAt      DateTime  @default(now()) // bumped every check that still finds this item
   keywordScore    Int       @default(0)
-  aiScore         Int?
-  summary         String?   @db.Text
   proposal        String?   @db.Text
-  reasoning       String?   @db.Text
   status          JobStatus @default(NEW)
   ignoreReason    String? // "low_score" | "manual"
   notified        Boolean   @default(false)
@@ -271,28 +253,33 @@ model BaaeedJob {
   @@map("baaeed_jobs")
 }
 
-// Full audit trail for every AI call — see Architecture spec §7.5. One row per
-// attempt (success or failure), so Regenerate never destroys history. Jobs now
-// live in two platform tables, so `jobId` is a plain indexed string resolved
-// together with the `platform` discriminator (no cross-table FK).
-model AiRun {
-  id              String   @id @default(cuid())
-  jobId           String
-  platform        String // platform slug — which table jobId points into
-  model           String // e.g. "deepseek/deepseek-r1:free"
-  promptSystem    String   @db.Text
-  promptUser      String   @db.Text
-  rawResponse     String?  @db.Text // raw JSON/text returned by OpenRouter
-  parsedSummary   String?  @db.Text
-  parsedProposal  String?  @db.Text
-  parsedReasoning String?  @db.Text
-  parsedScore     Int?
-  success         Boolean
-  errorMessage    String?
-  latencyMs       Int?
-  createdAt       DateTime @default(now())
+// Proposal conversation for one job (pipeline v2). The user clicks Generate on
+// the job page, then refines by replying — every turn is stored here with the
+// full audit fields the old AiRun kept (model, latency, error). Jobs live in
+// per-platform tables, so `jobId` is a plain indexed string resolved together
+// with the `platform` discriminator (no cross-table FK).
+model ProposalMessage {
+  id           String   @id @default(cuid())
+  jobId        String
+  platform     String // platform slug — which table jobId points into
+  role         String // "user" | "assistant"
+  content      String   @db.Text
+  model        String? // assistant rows only: e.g. "openai/gpt-oss-20b:free"
+  success      Boolean? // null for user rows; false marks a failed generation
+  errorMessage String?
+  latencyMs    Int?
+  createdAt    DateTime @default(now())
 
   @@index([platform, jobId])
+}
+
+// Free OpenRouter models available in the proposal generator's model picker.
+// Seeded with known-good defaults and managed from Settings → Proposal Models.
+model ProposalModel {
+  id        String   @id @default(cuid())
+  model     String   @unique // e.g. "openai/gpt-oss-20b:free"
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
 }
 
 model ScoringRule {
@@ -305,71 +292,52 @@ model ScoringRule {
 
 // Single row (id = 1). This is your CV, fed into every AI prompt.
 model Profile {
-  id             Int      @id @default(1)
-  aboutMe        String?  @db.Text
-  careerSummary  String?  @db.Text
-  education      Json?    // [{ degree, institution, year }]
-  experience     Json?    // [{ title, company, period, description }]
-  projects       Json?    // [{ name, description, link? }]
-  skills         Json?    // string[]
-  languages      Json?    // [{ language, level }]
-  github         String?
-  portfolio      String?
-  linkedin       String?
-  proposalStyle  String?  @db.Text // free-text notes on tone/length preferences
-  updatedAt      DateTime @updatedAt
+  id            Int      @id @default(1)
+  aboutMe       String?  @db.Text
+  careerSummary String?  @db.Text
+  education     Json? // [{ degree, institution, year }]
+  experience    Json? // [{ title, company, period, description }]
+  projects      Json? // [{ name, description, link? }]
+  skills        Json? // string[]
+  languages     Json? // [{ language, level }]
+  github        String?
+  portfolio     String?
+  linkedin      String?
+  proposalStyle String?  @db.Text // free-text notes on tone/length preferences
+  updatedAt     DateTime @updatedAt
 }
 
 // Single row (id = 1). Everything from Settings sections 3–6. Scoring rules are
 // global (shared by all platforms); keyword/telegram thresholds are per platform.
 model Settings {
-  id                  Int      @id @default(1)
+  id Int @id @default(1)
 
-  // AI
-  openRouterApiKey    String?
-  aiModel             String   @default("openai/gpt-oss-20b:free")
-  aiFallbackModel     String?  @default("nvidia/nemotron-3-super-120b-a12b:free")
-  aiTemperature       Float    @default(0.6)
-  aiMaxTokens         Int      @default(1500)
-  systemPrompt        String?  @db.Text
-  proposalPrompt      String?  @db.Text
-  summaryPrompt       String?  @db.Text
+  // AI (proposal generation only — on-demand from the job page, never at ingest)
+  openRouterApiKey String?
+  aiTemperature    Float   @default(0.6)
+  aiMaxTokens      Int     @default(1500)
+  systemPrompt     String? @db.Text
+  proposalPrompt   String? @db.Text
 
   // Telegram (credentials are global — the bot is shared)
-  telegramBotToken    String?
-  telegramChatId      String?
+  telegramBotToken String?
+  telegramChatId   String?
 
   // General
-  timezone            String   @default("Africa/Casablanca")
-  maxJobsPerCheck     Int      @default(10) // safety cap on AI calls per single check run
-  historyRetentionDays Int?    // null = keep forever
-  darkMode            Boolean  @default(false)
+  timezone             String  @default("Africa/Casablanca")
+  historyRetentionDays Int? // null = keep forever
+  darkMode             Boolean @default(false)
 
-  // Baaeed platform configuration (no filters — relies purely on keyword score + threshold)
-  baaeedKeywordThreshold  Int     @default(30)
-  baaeedTelegramThreshold Int     @default(70)
+  // One notify threshold per platform: a new job whose keywordScore reaches it
+  // pings Telegram immediately (pipeline v2 merged the old keyword/telegram pair).
+  baaeedThreshold    Int @default(30)
+  wwrThreshold       Int @default(30)
+  remotiveThreshold  Int @default(30)
+  remoteokThreshold  Int @default(30)
+  himalayasThreshold Int @default(30)
+  mostaqlThreshold   Int @default(30)
 
-  // We Work Remotely platform configuration (no filters — keyword score + threshold)
-  wwrKeywordThreshold     Int     @default(30)
-  wwrTelegramThreshold    Int     @default(70)
+  remotiveLastFetchedAt DateTime? // rate-limit guard: Remotive allows 4 requests/day max
 
-  // Remotive platform configuration (API source — no filters, keyword score + threshold)
-  remotiveKeywordThreshold  Int     @default(30)
-  remotiveTelegramThreshold Int     @default(70)
-  remotiveLastFetchedAt     DateTime? // rate-limit guard: 4 requests/day max
-
-  // Remote OK platform configuration (public API source — no auth, no documented
-  // rate limit; no filters, keyword score + threshold)
-  remoteokKeywordThreshold  Int     @default(30)
-  remoteokTelegramThreshold Int     @default(70)
-
-  // Himalayas platform configuration (public API source)
-  himalayasKeywordThreshold  Int     @default(30)
-  himalayasTelegramThreshold Int     @default(70)
-
-  // Mostaql platform configuration (HTML scraper)
-  mostaqlKeywordThreshold  Int     @default(30)
-  mostaqlTelegramThreshold Int     @default(70)
-
-  updatedAt           DateTime @updatedAt
+  updatedAt DateTime @updatedAt
 }

@@ -16,12 +16,6 @@ export function escapeMarkdownV2Url(url: string): string {
   return url.replace(MARKDOWNV2_RESERVED, "\\$&");
 }
 
-function truncate(text: string, max: number): string {
-  const collapsed = text.replace(/\s+/g, " ").trim();
-  if (collapsed.length <= max) return collapsed;
-  return `${collapsed.slice(0, max - 1).trimEnd()}…`;
-}
-
 // Readable timestamp in the app's configured timezone.
 function formatTimestamp(date: Date | null, timezone: string): string {
   if (!date) return "n/a";
@@ -39,14 +33,14 @@ export interface NotifiableJob {
   title: string;
   company: string | null;
   url: string;
-  aiScore: number | null;
-  summary: string | null;
+  keywordScore: number;
   postedAt: Date | null; // when the job was published on the platform
   detectedAt: Date | null; // when Looky first saw it
 }
 
-// The high-scoring job alert (spec §10). `appUrl` is the base origin used for
-// the "Open in Looky" deep link, e.g. "https://looky-jobs.vercel.app". The deep
+// The above-threshold job alert (pipeline v2 — notify fires on keywordScore,
+// no AI involved at ingest). `appUrl` is the base origin used for the
+// "Open in Looky" deep link, e.g. "https://looky-jobs.vercel.app". The deep
 // link carries the platform segment so it resolves to the right detail route.
 // `timezone` (e.g. "Africa/Casablanca") is used for the posted/detected stamps.
 export function formatJobNotification(
@@ -55,10 +49,9 @@ export function formatJobNotification(
   platform: string,
   timezone = "UTC"
 ): string {
-  const score = job.aiScore ?? 0;
+  const score = job.keywordScore;
   const title = job.company ? `${job.title} — ${job.company}` : job.title;
-  const summary = truncate(job.summary ?? "", 250);
-  const header = `🎯 *New ${platform.toUpperCase()} job* ${escapeMarkdownV2(`(${score}%)`)}`;
+  const header = `🎯 *New ${platform.toUpperCase()} job* ${escapeMarkdownV2(`(${score} pts)`)}`;
   const timeline = `${escapeMarkdownV2("posted")}: ${escapeMarkdownV2(
     formatTimestamp(job.postedAt, timezone)
   )}    ${escapeMarkdownV2("detected")}: ${escapeMarkdownV2(
@@ -70,8 +63,6 @@ export function formatJobNotification(
     header,
     "",
     `*${escapeMarkdownV2(title)}*`,
-    "",
-    escapeMarkdownV2(summary),
     "",
     timeline,
     "",

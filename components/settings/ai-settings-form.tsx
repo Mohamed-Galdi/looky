@@ -9,13 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
 export interface AiSettingsData {
-  aiModel: string;
-  aiFallbackModel: string;
   aiTemperature: number;
   aiMaxTokens: number;
   systemPrompt: string;
   proposalPrompt: string;
-  summaryPrompt: string;
   openRouterApiKeyConfigured: boolean;
 }
 
@@ -23,7 +20,6 @@ interface TestResult {
   ok: boolean;
   model?: string;
   latencyMs?: number;
-  parsed?: { ai_score: number; summary: string; reasoning: string; proposal: string };
   raw?: string;
   error?: string;
 }
@@ -34,6 +30,8 @@ interface AiSettingsFormProps {
 
 const sectionLabel = "text-sm font-medium";
 
+// Proposal generation settings (pipeline v2). Models are managed separately in
+// the Proposal Models manager; this covers credentials, sampling and prompts.
 export function AiSettingsForm({ initial }: AiSettingsFormProps) {
   const [form, setForm] = useState<AiSettingsData>(initial);
   const [apiKey, setApiKey] = useState("");
@@ -57,13 +55,10 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
 
     const payload = {
       openRouterApiKey: apiKey.trim() || undefined,
-      aiModel: form.aiModel,
-      aiFallbackModel: form.aiFallbackModel,
       aiTemperature: form.aiTemperature,
       aiMaxTokens: form.aiMaxTokens,
       systemPrompt: form.systemPrompt,
       proposalPrompt: form.proposalPrompt,
-      summaryPrompt: form.summaryPrompt,
     };
 
     try {
@@ -98,7 +93,6 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
     }
     setTesting(true);
     setTestResult(null);
-    setError(null);
     try {
       const res = await fetch("/api/settings/test-prompt", {
         method: "POST",
@@ -147,33 +141,6 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
 
       <section className="grid gap-4 sm:grid-cols-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="ai-model">Model</Label>
-          <Input
-            id="ai-model"
-            value={form.aiModel}
-            onChange={(e) => update("aiModel", e.target.value)}
-            placeholder="openai/gpt-oss-20b:free"
-          />
-          <p className="text-xs text-muted-foreground">
-            Confirm which models carry the <code className="rounded bg-muted px-1">:free</code> suffix — the roster rotates.
-          </p>
-        </div>
-        <div className="grid gap-1.5">
-          <Label htmlFor="ai-fallback-model">Fallback model</Label>
-          <Input
-            id="ai-fallback-model"
-            value={form.aiFallbackModel}
-            onChange={(e) => update("aiFallbackModel", e.target.value)}
-            placeholder="nvidia/nemotron-3-super-120b-a12b:free"
-          />
-          <p className="text-xs text-muted-foreground">
-            Used once if the primary model fails or returns unparseable output. Empty disables the retry.
-          </p>
-        </div>
-      </section>
-
-      <section className="grid gap-4 sm:grid-cols-2">
-        <div className="grid gap-1.5">
           <Label htmlFor="ai-temperature">Temperature</Label>
           <Input
             id="ai-temperature"
@@ -213,31 +180,18 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
             Supports <code className="rounded bg-muted px-1">{"{{profile}}"}</code>,{" "}
             <code className="rounded bg-muted px-1">{"{{recentProposals}}"}</code>,{" "}
             <code className="rounded bg-muted px-1">{"{{feedPromptOverride}}"}</code>,{" "}
-            <code className="rounded bg-muted px-1">{"{{summaryInstructions}}"}</code>,{" "}
-            <code className="rounded bg-muted px-1">{"{{proposalInstructions}}"}</code> placeholders. Blank = the default from the spec.
+            <code className="rounded bg-muted px-1">{"{{proposalInstructions}}"}</code> placeholders. Blank = the default template.
           </p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="grid gap-1.5">
-            <Label htmlFor="summary-prompt">Summary instructions</Label>
-            <Textarea
-              id="summary-prompt"
-              value={form.summaryPrompt}
-              onChange={(e) => update("summaryPrompt", e.target.value)}
-              rows={3}
-              placeholder="Overrides just the summary instruction"
-            />
-          </div>
-          <div className="grid gap-1.5">
-            <Label htmlFor="proposal-prompt">Proposal instructions</Label>
-            <Textarea
-              id="proposal-prompt"
-              value={form.proposalPrompt}
-              onChange={(e) => update("proposalPrompt", e.target.value)}
-              rows={3}
-              placeholder="Overrides just the proposal instruction"
-            />
-          </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="proposal-prompt">Proposal instructions</Label>
+          <Textarea
+            id="proposal-prompt"
+            value={form.proposalPrompt}
+            onChange={(e) => update("proposalPrompt", e.target.value)}
+            rows={3}
+            placeholder="Overrides just the proposal instruction"
+          />
         </div>
       </section>
 
@@ -254,8 +208,8 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
           <p className={sectionLabel}>Test Prompt</p>
         </div>
         <p className="text-sm text-muted-foreground">
-          Run the current prompts against a pasted sample job description and inspect the raw parsed
-          JSON — nothing is saved. The fastest feedback loop for prompt iteration.
+          Run the current proposal prompts against a pasted sample job description and inspect the raw
+          model output — nothing is saved. Uses your default free model.
         </p>
         <div className="mt-3 flex flex-col gap-2">
           <Textarea
@@ -274,16 +228,15 @@ export function AiSettingsForm({ initial }: AiSettingsFormProps) {
 
         {testResult && (
           <div className="mt-4 flex flex-col gap-3">
-            {testResult.ok && testResult.parsed ? (
+            {testResult.ok && testResult.raw ? (
               <>
                 <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   <Badge variant="secondary">{testResult.model}</Badge>
                   <span>{testResult.latencyMs ?? 0}ms</span>
-                  <span>AI score: {testResult.parsed.ai_score}</span>
                 </div>
                 <div className="rounded-lg border bg-muted/40 p-4">
                   <pre className="whitespace-pre-wrap font-mono text-xs text-foreground">
-                    {JSON.stringify(testResult.parsed, null, 2)}
+                    {testResult.raw}
                   </pre>
                 </div>
               </>

@@ -11,28 +11,32 @@ async function main() {
     update: {},
     create: {
       id: 1,
-      aiModel: "openai/gpt-oss-20b:free",
-      aiFallbackModel: "nvidia/nemotron-3-super-120b-a12b:free",
       aiTemperature: 0.6,
       aiMaxTokens: 1500,
-      baaeedKeywordThreshold: 30,
-      baaeedTelegramThreshold: 70,
-      wwrKeywordThreshold: 30,
-      wwrTelegramThreshold: 70,
-      remotiveKeywordThreshold: 30,
-      remotiveTelegramThreshold: 70,
-      remoteokKeywordThreshold: 30,
-      remoteokTelegramThreshold: 70,
-      himalayasKeywordThreshold: 30,
-      himalayasTelegramThreshold: 70,
-      mostaqlKeywordThreshold: 30,
-      mostaqlTelegramThreshold: 70,
+      baaeedThreshold: 30,
+      wwrThreshold: 30,
+      remotiveThreshold: 30,
+      remoteokThreshold: 30,
+      himalayasThreshold: 30,
+      mostaqlThreshold: 30,
       timezone: "Africa/Casablanca",
-      maxJobsPerCheck: 10,
       historyRetentionDays: null,
       darkMode: false,
     },
   });
+
+  // Free OpenRouter models for the on-demand proposal generator (pipeline v2).
+  const proposalModels = [
+    "openai/gpt-oss-20b:free",
+    "nvidia/nemotron-3-super-120b-a12b:free",
+  ];
+  for (const model of proposalModels) {
+    await prisma.proposalModel.upsert({
+      where: { model },
+      update: {},
+      create: { model, enabled: true },
+    });
+  }
 
   const profile = {
     aboutMe: `I'm a versatile web developer and IT professional with experience building and maintaining web applications, working with databases, APIs, and modern web technologies. I have a strong foundation in PHP, JavaScript, frontend and backend development, and I'm comfortable learning and adapting to new tools and technologies when a project requires it.
@@ -334,7 +338,7 @@ I'm open to a wide range of remote opportunities where I can contribute my techn
     },
   });
 
-  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed + WWR feeds, and synced global ScoringRule rows. Platform thresholds set to defaults (30/70).");
+  console.log("Seeded Settings (id=1), Profile (id=1), Baaeed + WWR feeds, default ProposalModel rows, and synced global ScoringRule rows. Platform thresholds set to 30.");
 }
 
 main()

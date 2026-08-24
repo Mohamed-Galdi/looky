@@ -53,7 +53,7 @@ interface JobsTableProps {
   timezone: string;
 }
 
-const ALL_STATUSES: JobStatus[] = ["NEW", "PROCESSING", "AI_FAILED", "READY", "APPLIED", "IGNORED", "ARCHIVED"];
+const ALL_STATUSES: JobStatus[] = ["NEW", "APPLIED", "IGNORED", "ARCHIVED"];
 
 const MAX_TITLE_CHARS = 60;
 
@@ -243,22 +243,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
             ))}
           </SelectContent>
         </Select>
-        {status || search || dateFilter !== "today" ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              applyFilters({ page: 1, status: "", search: "", dateFilter: "today" });
-              const params = new URLSearchParams(searchParams.toString());
-              params.set("platform", platform);
-              params.delete("dateFilter");
-              router.replace(`/jobs?${params.toString()}`, { scroll: false });
-            }}
-          >
-            <X />
-            Clear
-          </Button>
-        ) : null}
         <div className="ml-auto text-sm text-muted-foreground">{total} job{total === 1 ? "" : "s"}</div>
       </div>
 
@@ -273,7 +257,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
                 <TableHead>Published</TableHead>
                 <TableHead>Checked</TableHead>
                 <TableHead className="text-right">Keyword</TableHead>
-                <TableHead className="text-right">AI</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Notified</TableHead>
                 <TableHead>Applied</TableHead>
@@ -283,7 +266,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
             <TableBody>
               {jobs.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={9} className="h-32 text-center text-muted-foreground">
+                  <TableCell colSpan={8} className="h-32 text-center text-muted-foreground">
                     No jobs match these filters.
                   </TableCell>
                 </TableRow>
@@ -308,9 +291,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
                       {dateFmt.format(new Date(job.lastSeenAt))}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{job.keywordScore}</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {job.aiScore ?? "—"}
-                    </TableCell>
                     <TableCell>
                       <StatusBadge status={job.status} />
                     </TableCell>
@@ -389,9 +369,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
 
 const STATUS_LABELS: Record<JobStatus, string> = {
   NEW: "New",
-  PROCESSING: "Processing",
-  AI_FAILED: "AI failed",
-  READY: "Ready",
   APPLIED: "Applied",
   IGNORED: "Ignored",
   ARCHIVED: "Archived",

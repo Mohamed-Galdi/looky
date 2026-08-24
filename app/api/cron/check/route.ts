@@ -13,8 +13,7 @@ import {
   matchExistingMostaqlJob,
 } from "@/lib/platforms/dedupe";
 import {
-  keywordThresholdFor,
-  telegramThresholdFor,
+  thresholdFor,
   type PlatformSlug,
 } from "@/lib/platforms/types";
 import { freshestAllowedAtFor } from "@/lib/platforms/freshness";
@@ -23,7 +22,6 @@ import { fetchRemoteOkJobs } from "@/lib/remoteok/fetcher";
 import { fetchHimalayasJobs } from "@/lib/himalayas/fetcher";
 import { fetchMostaqlJob, fetchMostaqlSummaries } from "@/lib/mostaql/fetcher";
 import { scoreJob } from "@/lib/scoring/engine";
-import { processJobWithAi } from "@/lib/ai/pipeline";
 import { maybeNotifyJob } from "@/lib/telegram/notify";
 
 export const maxDuration = 300;
@@ -36,8 +34,6 @@ interface RunCounters {
   duplicated: number;
   staleSkipped: number;
   ignored: number;
-  aiProcessed: number;
-  aiFailed: number;
   notified: number;
 }
 
@@ -45,21 +41,6 @@ interface RunError {
   platform: PlatformSlug;
   source: string;
   error: string;
-}
-
-// Shared per-run cap on AI calls so a single check never burns the whole
-// budget on one platform. Jobs beyond the cap stay NEW and are picked up on the
-// next check.
-class AiBudget {
-  private remaining: number;
-  constructor(limit: number) {
-    this.remaining = limit;
-  }
-  tryUse(): boolean {
-    if (this.remaining <= 0) return false;
-    this.remaining -= 1;
-    return true;
-  }
 }
 
 function emptyCounters(): RunCounters {
@@ -70,8 +51,6 @@ function emptyCounters(): RunCounters {
     duplicated: 0,
     staleSkipped: 0,
     ignored: 0,
-    aiProcessed: 0,
-    aiFailed: 0,
     notified: 0,
   };
 }
@@ -88,7 +67,6 @@ export async function POST(request: NextRequest) {
   ]);
   const allRules = rules as ScoringRule[];
 
-  const budget = new AiBudget(settings?.maxJobsPerCheck ?? 10);
   const counters: RunCounters = emptyCounters();
   const backfillCounters = { backfilled: 0 };
   const errors: RunError[] = [];
@@ -98,7 +76,6 @@ export async function POST(request: NextRequest) {
   await runBaaeedPipeline({
     rules: allRules,
     settings,
-    budget,
     counters,
     errors,
   });
@@ -106,7 +83,6 @@ export async function POST(request: NextRequest) {
   await runWwrPipeline({
     rules: allRules,
     settings,
-    budget,
     counters,
     errors,
   });
@@ -114,7 +90,6 @@ export async function POST(request: NextRequest) {
   await runRemotivePipeline({
     rules: allRules,
     settings,
-    budget,
     counters,
     errors,
   });
@@ -122,21 +97,20 @@ export async function POST(request: NextRequest) {
   await runRemoteOkPipeline({
     rules: allRules,
     settings,
-    budget,
     counters,
     errors,
   });
 
-  await runHimalayasPipeline({ rules: allRules, settings, budget, counters, errors });
+  await runHimalayasPipeline({ rules: allRules, settings, counters, errors });
 
-  await runMostaqlPipeline({ rules: allRules, settings, budget, counters, errors });
+  await runMostaqlPipeline({ rules: allRules, settings, counters, errors });
 
   // Backfill notifications: jobs that crossed their platform threshold but
   // never got pinged — e.g. scored before Telegram was configured, or a send
   // that failed and was released (notify.ts keeps `notified: false` on
-  // failure). Those jobs are dedup'd as duplicates on later checks, so they'd
-  // otherwise never be re-evaluated. `maybeNotifyJob`'s atomic claim keeps
-  // this exactly-once.
+  // failure), or a threshold lowered after jobs were already stored. Those
+  // jobs are dedup'd as duplicates on later checks, so they'd otherwise never
+  // be re-evaluated. `maybeNotifyJob`'s atomic claim keeps this exactly-once.
   await backfillNotifications(settings, backfillCounters);
 
   return NextResponse.json({
@@ -147,8 +121,6 @@ export async function POST(request: NextRequest) {
     jobsDuplicated: counters.duplicated,
     jobsStaleSkipped: counters.staleSkipped,
     jobsIgnored: counters.ignored,
-    jobsAiProcessed: counters.aiProcessed,
-    jobsAiFailed: counters.aiFailed,
     jobsNotified: counters.notified,
     jobsBackfilled: backfillCounters.backfilled,
     errors,
@@ -161,14 +133,14 @@ async function backfillNotifications(
 ) {
   try {
     const thresholds = {
-      baaeed: telegramThresholdFor(settings, "baaeed"),
-      wwr: telegramThresholdFor(settings, "wwr"),
-      remotive: telegramThresholdFor(settings, "remotive"),
-      remoteok: telegramThresholdFor(settings, "remoteok"),
-      himalayas: telegramThresholdFor(settings, "himalayas"),
-      mostaql: telegramThresholdFor(settings, "mostaql"),
+      baaeed: thresholdFor(settings, "baaeed"),
+      wwr: thresholdFor(settings, "wwr"),
+      remotive: thresholdFor(settings, "remotive"),
+      remoteok: thresholdFor(settings, "remoteok"),
+      himalayas: thresholdFor(settings, "himalayas"),
+      mostaql: thresholdFor(settings, "mostaql"),
     };
-    const statuses: JobStatus[] = ["NEW", "READY", "APPLIED"];
+    const statuses: JobStatus[] = ["NEW", "APPLIED"];
 
     const [
       baaeedBacklog,
@@ -182,7 +154,7 @@ async function backfillNotifications(
         where: {
           notified: false,
           status: { in: statuses },
-          aiScore: { not: null, gte: thresholds.baaeed },
+          keywordScore: { gte: thresholds.baaeed },
         },
         orderBy: { firstSeenAt: "asc" },
         take: 5,
@@ -192,7 +164,7 @@ async function backfillNotifications(
         where: {
           notified: false,
           status: { in: statuses },
-          aiScore: { not: null, gte: thresholds.wwr },
+          keywordScore: { gte: thresholds.wwr },
         },
         orderBy: { firstSeenAt: "asc" },
         take: 5,
@@ -202,7 +174,7 @@ async function backfillNotifications(
         where: {
           notified: false,
           status: { in: statuses },
-          aiScore: { not: null, gte: thresholds.remotive },
+          keywordScore: { gte: thresholds.remotive },
         },
         orderBy: { firstSeenAt: "asc" },
         take: 5,
@@ -212,14 +184,14 @@ async function backfillNotifications(
         where: {
           notified: false,
           status: { in: statuses },
-          aiScore: { not: null, gte: thresholds.remoteok },
+          keywordScore: { gte: thresholds.remoteok },
         },
         orderBy: { firstSeenAt: "asc" },
         take: 5,
         select: { id: true },
       }),
-      prisma.himalayasJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.himalayas } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
-      prisma.mostaqlJob.findMany({ where: { notified: false, status: { in: statuses }, aiScore: { not: null, gte: thresholds.mostaql } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
+      prisma.himalayasJob.findMany({ where: { notified: false, status: { in: statuses }, keywordScore: { gte: thresholds.himalayas } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
+      prisma.mostaqlJob.findMany({ where: { notified: false, status: { in: statuses }, keywordScore: { gte: thresholds.mostaql } }, orderBy: { firstSeenAt: "asc" }, take: 5, select: { id: true } }),
     ]);
 
     for (const { id } of baaeedBacklog) {
@@ -257,20 +229,14 @@ async function backfillNotifications(
   }
 }
 
-// Run AI (when budget allows) then try to notify. The AI failure does not block
-// notification — a job may already have a score from a previous run.
-async function processNewJob(opts: {
+// Pipeline v2: no AI at ingest. A new above-threshold job goes straight to
+// Telegram — the human reviews it and generates a proposal on demand from the
+// job page.
+async function notifyNewJob(opts: {
   jobId: string;
   platform: PlatformSlug;
-  budget: AiBudget;
   counters: RunCounters;
 }) {
-  if (!opts.budget.tryUse()) return;
-
-  const result = await processJobWithAi(opts.jobId, opts.platform);
-  opts.counters.aiProcessed += 1;
-  if (!result.ok) opts.counters.aiFailed += 1;
-
   const notify = await maybeNotifyJob(opts.jobId, opts.platform);
   if (notify.sent) opts.counters.notified += 1;
   else if (notify.error) console.error(`[cron/check] notify job ${opts.jobId}: ${notify.error}`);
@@ -279,7 +245,6 @@ async function processNewJob(opts: {
 async function runBaaeedPipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
@@ -288,10 +253,10 @@ async function runBaaeedPipeline(opts: {
     orderBy: { createdAt: "asc" },
   });
 
-  const keywordThreshold = keywordThresholdFor(opts.settings, "baaeed");
+  const threshold = thresholdFor(opts.settings, "baaeed");
   const now = new Date();
   // Items published before this cutoff are never stored — they'd be hidden by
-  // the listing ceiling anyway and would waste AI budget.
+  // the listing ceiling anyway.
   const minPublishedAt = freshestAllowedAtFor("baaeed");
 
   // "Processed" means the platform had work this run and the pipeline ran.
@@ -328,7 +293,7 @@ async function runBaaeedPipeline(opts: {
           { title: item.title, description: item.description },
           opts.rules
         );
-        const belowThreshold = keywordScore < keywordThreshold;
+        const belowThreshold = keywordScore < threshold;
 
         const job = await prisma.baaeedJob.create({
           data: {
@@ -351,7 +316,7 @@ async function runBaaeedPipeline(opts: {
           continue;
         }
 
-        await processNewJob({ jobId: job.id, platform: "baaeed", budget: opts.budget, counters: opts.counters });
+        await notifyNewJob({ jobId: job.id, platform: "baaeed", counters: opts.counters });
       }
 
       await prisma.feed.update({
@@ -383,7 +348,6 @@ function parseWwrCompany(title: string): string | null {
 async function runWwrPipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
@@ -392,10 +356,10 @@ async function runWwrPipeline(opts: {
     orderBy: { createdAt: "asc" },
   });
 
-  const keywordThreshold = keywordThresholdFor(opts.settings, "wwr");
+  const threshold = thresholdFor(opts.settings, "wwr");
   const now = new Date();
   // Items published before this cutoff are never stored — they'd be hidden by
-  // the listing ceiling anyway and would waste AI budget.
+  // the listing ceiling anyway.
   const minPublishedAt = freshestAllowedAtFor("wwr");
 
   // "Processed" means the platform had work this run and the pipeline ran.
@@ -432,7 +396,7 @@ async function runWwrPipeline(opts: {
           { title: item.title, description: item.description },
           opts.rules
         );
-        const belowThreshold = keywordScore < keywordThreshold;
+        const belowThreshold = keywordScore < threshold;
 
         const job = await prisma.wwrJob.create({
           data: {
@@ -463,7 +427,7 @@ async function runWwrPipeline(opts: {
           continue;
         }
 
-        await processNewJob({ jobId: job.id, platform: "wwr", budget: opts.budget, counters: opts.counters });
+        await notifyNewJob({ jobId: job.id, platform: "wwr", counters: opts.counters });
       }
 
       await prisma.feed.update({
@@ -489,7 +453,6 @@ async function runWwrPipeline(opts: {
 async function runRemotivePipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
@@ -503,9 +466,9 @@ async function runRemotivePipeline(opts: {
 
   try {
     const items = await fetchRemotiveJobs();
-    const keywordThreshold = keywordThresholdFor(opts.settings, "remotive");
+    const threshold = thresholdFor(opts.settings, "remotive");
     // The API returns ~100 recent jobs including months-old ones; anything past
-    // the ceiling is skipped so it never reaches the DB or AI budget.
+    // the ceiling is skipped so it never reaches the DB.
     const minPublishedAt = freshestAllowedAtFor("remotive");
 
     for (const item of items) {
@@ -524,7 +487,7 @@ async function runRemotivePipeline(opts: {
         { title: item.title, description: item.description },
         opts.rules
       );
-      const belowThreshold = keywordScore < keywordThreshold;
+      const belowThreshold = keywordScore < threshold;
 
       const job = await prisma.remotiveJob.create({
         data: {
@@ -553,7 +516,7 @@ async function runRemotivePipeline(opts: {
         continue;
       }
 
-      await processNewJob({ jobId: job.id, platform: "remotive", budget: opts.budget, counters: opts.counters });
+      await notifyNewJob({ jobId: job.id, platform: "remotive", counters: opts.counters });
     }
 
     // Update the rate-limit timestamp on success.
@@ -579,7 +542,6 @@ async function runRemotivePipeline(opts: {
 async function runRemoteOkPipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
@@ -587,9 +549,9 @@ async function runRemoteOkPipeline(opts: {
 
   try {
     const items = await fetchRemoteOkJobs();
-    const keywordThreshold = keywordThresholdFor(opts.settings, "remoteok");
+    const threshold = thresholdFor(opts.settings, "remoteok");
     // The API returns the full recent history; anything past the ceiling is
-    // skipped so it never reaches the DB or AI budget.
+    // skipped so it never reaches the DB.
     const minPublishedAt = freshestAllowedAtFor("remoteok");
 
     for (const item of items) {
@@ -608,7 +570,7 @@ async function runRemoteOkPipeline(opts: {
         { title: item.title, description: item.description },
         opts.rules
       );
-      const belowThreshold = keywordScore < keywordThreshold;
+      const belowThreshold = keywordScore < threshold;
 
       const job = await prisma.remoteOkJob.create({
         data: {
@@ -638,7 +600,7 @@ async function runRemoteOkPipeline(opts: {
         continue;
       }
 
-      await processNewJob({ jobId: job.id, platform: "remoteok", budget: opts.budget, counters: opts.counters });
+      await notifyNewJob({ jobId: job.id, platform: "remoteok", counters: opts.counters });
     }
   } catch (error) {
     opts.errors.push({
@@ -655,14 +617,13 @@ async function runRemoteOkPipeline(opts: {
 async function runHimalayasPipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
   opts.counters.platformsProcessed += 1;
   try {
     const items = await fetchHimalayasJobs();
-    const keywordThreshold = keywordThresholdFor(opts.settings, "himalayas");
+    const threshold = thresholdFor(opts.settings, "himalayas");
     const minPublishedAt = freshestAllowedAtFor("himalayas");
     for (const item of items) {
       if (item.publishedAt.getTime() < minPublishedAt.getTime()) {
@@ -675,7 +636,7 @@ async function runHimalayasPipeline(opts: {
         continue;
       }
       const keywordScore = scoreJob({ title: item.title, description: item.description }, opts.rules);
-      const belowThreshold = keywordScore < keywordThreshold;
+      const belowThreshold = keywordScore < threshold;
       const job = await prisma.himalayasJob.create({ data: {
         externalId: item.externalId, title: item.title, titleNormalized: normalizeTitle(item.title),
         companyName: item.companyName, companySlug: item.companySlug, companyLogo: item.companyLogo,
@@ -690,7 +651,7 @@ async function runHimalayasPipeline(opts: {
       } });
       opts.counters.created += 1;
       if (belowThreshold) { opts.counters.ignored += 1; continue; }
-      await processNewJob({ jobId: job.id, platform: "himalayas", budget: opts.budget, counters: opts.counters });
+      await notifyNewJob({ jobId: job.id, platform: "himalayas", counters: opts.counters });
     }
   } catch (error) {
     opts.errors.push({ platform: "himalayas", source: "himalayas-api", error: error instanceof Error ? error.message : String(error) });
@@ -703,14 +664,13 @@ async function runHimalayasPipeline(opts: {
 async function runMostaqlPipeline(opts: {
   rules: ScoringRule[];
   settings: Awaited<ReturnType<typeof prisma.settings.findUnique>>;
-  budget: AiBudget;
   counters: RunCounters;
   errors: RunError[];
 }) {
   opts.counters.platformsProcessed += 1;
   try {
     const summaries = await fetchMostaqlSummaries();
-    const keywordThreshold = keywordThresholdFor(opts.settings, "mostaql");
+    const threshold = thresholdFor(opts.settings, "mostaql");
     const minPublishedAt = freshestAllowedAtFor("mostaql");
 
     for (const summary of summaries) {
@@ -727,7 +687,7 @@ async function runMostaqlPipeline(opts: {
 
       const item = await fetchMostaqlJob(summary);
       const keywordScore = scoreJob({ title: item.title, description: item.description }, opts.rules);
-      const belowThreshold = keywordScore < keywordThreshold;
+      const belowThreshold = keywordScore < threshold;
       const job = await prisma.mostaqlJob.create({ data: {
         externalId: item.externalId,
         title: item.title,
@@ -754,7 +714,7 @@ async function runMostaqlPipeline(opts: {
         opts.counters.ignored += 1;
         continue;
       }
-      await processNewJob({ jobId: job.id, platform: "mostaql", budget: opts.budget, counters: opts.counters });
+      await notifyNewJob({ jobId: job.id, platform: "mostaql", counters: opts.counters });
     }
   } catch (error) {
     opts.errors.push({ platform: "mostaql", source: "mostaql-scraper", error: error instanceof Error ? error.message : String(error) });

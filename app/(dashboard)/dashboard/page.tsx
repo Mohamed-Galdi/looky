@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { CheckCircle2, Flame, Gauge, Inbox } from "lucide-react";
+import { BellRing, CheckCircle2, Flame, Inbox } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/dashboard/stat-card";
 import {
@@ -42,9 +42,9 @@ export default async function DashboardPage() {
           icon={Inbox}
         />
         <StatCard
-          label="High Score"
-          value={overview.highScore}
-          hint={`AI score \u2265 ${overview.baaeedThreshold} baaeed / ${overview.wwrThreshold} wwr / ${overview.remotiveThreshold} remotive / ${overview.remoteokThreshold} remoteok / ${overview.himalayasThreshold} himalayas`}
+          label="Notified"
+          value={overview.notified}
+          hint={`keyword score ≥ ${overview.baaeedThreshold} baaeed / ${overview.wwrThreshold} wwr / ${overview.remotiveThreshold} remotive / ${overview.remoteokThreshold} remoteok / ${overview.himalayasThreshold} himalayas`}
           icon={Flame}
         />
         <StatCard
@@ -54,10 +54,10 @@ export default async function DashboardPage() {
           icon={CheckCircle2}
         />
         <StatCard
-          label="Avg AI"
-          value={overview.avgAiScore === null ? "—" : `${Math.round(overview.avgAiScore)}%`}
+          label="Discovered"
+          value={discovered.reduce((sum, day) => sum + day.count, 0)}
           hint="last 30 days"
-          icon={Gauge}
+          icon={BellRing}
         />
       </div>
 
