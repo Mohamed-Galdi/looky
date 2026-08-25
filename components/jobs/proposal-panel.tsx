@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Bot, Check, CircleX, Loader2, Save, Send, Sparkles, X } from "lucide-react";
+import { Bot, Check, CircleX, Copy, Loader2, Save, Send, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -207,7 +207,21 @@ export function ProposalPanel({ platform, jobId, status, proposal, models, messa
       </div>
 
       <div className="grid gap-1.5">
-        <Label htmlFor="proposal-draft">Proposal draft</Label>
+        <div className="flex items-center gap-1.5">
+          <Label htmlFor="proposal-draft">Proposal draft</Label>
+          {draft && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-6"
+              aria-label="Copy proposal to clipboard"
+              onClick={() => navigator.clipboard.writeText(draft)}
+            >
+              <Copy className="size-3.5" />
+            </Button>
+          )}
+        </div>
         <Textarea
           id="proposal-draft"
           value={draft}

@@ -174,8 +174,6 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
     if (debounceRef.current) clearTimeout(debounceRef.current);
   }, []);
 
-  // Jobs open in a new tab, so refetch the current page when the user returns
-  // so newly-viewed jobs lose their unread styling (email-inbox behaviour).
   useEffect(() => {
     const onFocus = () => refresh({ page, status, search, dateFilter });
     window.addEventListener("focus", onFocus);
@@ -277,7 +275,7 @@ export function JobsTable({ platform, initialJobs, initialTotal, initialDateFilt
                   <TableRow
                     key={job.id}
                     className={cn("cursor-pointer", unread && "bg-accent/40")}
-                    onClick={() => window.open(`/jobs/${platform}/${job.id}`, "_blank", "noopener,noreferrer")}
+                    onClick={() => router.push(`/jobs/${platform}/${job.id}`)}
                   >
                     <TableCell className="whitespace-nowrap" dir="auto">
                       <span className={cn("inline-flex items-center gap-2", !unread && "text-muted-foreground")}>

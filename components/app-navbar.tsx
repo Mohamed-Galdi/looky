@@ -12,7 +12,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 const navItems = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { title: "Jobs", href: "/jobs", icon: ListFilter },
-  { title: "Docs", href: "/docs", icon: BookOpen },
 ];
 
 export function AppNavbar() {
@@ -52,6 +51,17 @@ export function AppNavbar() {
       </nav>
       <TooltipProvider delayDuration={0}>
       <div className="flex items-center gap-1">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button asChild variant="ghost" className="px-2">
+              <Link href="/docs">
+                <BookOpen />
+                <span className="sr-only">Docs</span>
+              </Link>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Docs</TooltipContent>
+        </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button asChild variant="ghost" className="px-2">
