@@ -10,7 +10,6 @@ const row = z.record(z.string(), z.string());
 
 const profilePatchSchema = z.object({
   aboutMe: z.string().nullable().optional(),
-  careerSummary: z.string().nullable().optional(),
   education: z.array(row).nullable().optional(),
   experience: z.array(row).nullable().optional(),
   projects: z.array(row).nullable().optional(),
@@ -55,7 +54,7 @@ export async function PATCH(request: NextRequest) {
   const input = parsed.data;
   const data: Record<string, unknown> = {};
 
-  for (const key of ["aboutMe", "careerSummary", "github", "portfolio", "linkedin", "proposalStyle"] as const) {
+  for (const key of ["aboutMe", "github", "portfolio", "linkedin", "proposalStyle"] as const) {
     const normalized = normalizeText(input[key]);
     if (normalized !== undefined) data[key] = normalized;
   }

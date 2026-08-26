@@ -294,7 +294,6 @@ model ScoringRule {
 model Profile {
   id            Int      @id @default(1)
   aboutMe       String?  @db.Text
-  careerSummary String?  @db.Text
   education     Json? // [{ degree, institution, year }]
   experience    Json? // [{ title, company, period, description }]
   projects      Json? // [{ name, description, link? }]

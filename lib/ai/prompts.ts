@@ -28,7 +28,6 @@ no markdown code fences.`;
 
 export interface PromptProfileLike {
   aboutMe?: string | null;
-  careerSummary?: string | null;
   education?: Prisma.JsonValue | null;
   experience?: Prisma.JsonValue | null;
   projects?: Prisma.JsonValue | null;
@@ -79,7 +78,6 @@ export function renderProfile(profile: PromptProfileLike | null | undefined): st
   const parts: string[] = [];
 
   if (profile.aboutMe) parts.push(`About: ${profile.aboutMe}`);
-  if (profile.careerSummary) parts.push(`Summary: ${profile.careerSummary}`);
   const skills = stringList(profile.skills);
   if (skills) parts.push(`Skills: ${skills}`);
   const education = jsonList(profile.education, ["degree", "institution", "year", "startYear", "endYear"]);

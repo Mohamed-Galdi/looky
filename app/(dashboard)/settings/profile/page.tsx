@@ -19,7 +19,6 @@ export default async function ProfileSettingsPage() {
 
   const initial: ProfileFormData = {
     aboutMe: profile?.aboutMe ?? "",
-    careerSummary: profile?.careerSummary ?? "",
     education: toFormRows(profile?.education),
     experience: toFormRows(profile?.experience),
     projects: toFormRows(profile?.projects),

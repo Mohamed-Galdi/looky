@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, CircleX, Loader2, Plus, Trash2 } from "lucide-react";
+import { Check, CircleX, Download, Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,7 +22,6 @@ import { cn } from "@/lib/utils";
 
 export interface ProfileFormData {
   aboutMe: string;
-  careerSummary: string;
   education: Record<string, string>[];
   experience: Record<string, string>[];
   projects: Record<string, string>[];
@@ -152,6 +151,16 @@ export function ProfileForm({ initial }: ProfileFormProps) {
     setError(null);
   }
 
+  function exportJson() {
+    const blob = new Blob([JSON.stringify(form, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "profile.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function save() {
     setSaving(true);
     setSaved(false);
@@ -159,7 +168,6 @@ export function ProfileForm({ initial }: ProfileFormProps) {
 
     const payload = {
       aboutMe: form.aboutMe || null,
-      careerSummary: form.careerSummary || null,
       education: form.education,
       experience: form.experience,
       projects: form.projects,
@@ -215,16 +223,6 @@ export function ProfileForm({ initial }: ProfileFormProps) {
               rows={4}
               placeholder="A short intro — who you are and what you do."
               aria-label="About me"
-            />
-          </SectionCard>
-
-          <SectionCard title="Career summary" hint="Your experience in a paragraph.">
-            <Textarea
-              value={form.careerSummary}
-              onChange={(e) => update("careerSummary", e.target.value)}
-              rows={4}
-              placeholder="Your experience in a paragraph."
-              aria-label="Career summary"
             />
           </SectionCard>
 
@@ -352,6 +350,10 @@ export function ProfileForm({ initial }: ProfileFormProps) {
             Changes saved
           </span>
         )}
+        <Button variant="outline" onClick={exportJson}>
+          <Download />
+          Export JSON
+        </Button>
         <Button onClick={save} disabled={saving}>
           {saving ? <Loader2 className="animate-spin" /> : saved ? <Check /> : null}
           {saved ? "Saved" : "Save profile"}
