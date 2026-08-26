@@ -273,6 +273,9 @@ export function ProfileForm({ initial }: ProfileFormProps) {
             fields={[
               { key: "title", label: "Title", placeholder: "Senior Developer" },
               { key: "company", label: "Company", placeholder: "Acme" },
+              { key: "type", label: "Type", placeholder: "Full-time / Freelance" },
+              { key: "location", label: "Location", placeholder: "Remote / Morocco" },
+              { key: "workMode", label: "Work mode", placeholder: "On-site / Remote / Hybrid" },
               { key: "startDate", label: "Start", placeholder: "2021-01" },
               { key: "endDate", label: "End", placeholder: "2026-03" },
               { key: "description", label: "Description", placeholder: "What you did", full: true },
