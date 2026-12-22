@@ -1,36 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Looky
 
-## Getting Started
+**A personal automation platform for discovering relevant freelance and remote opportunities.**
 
-First, run the development server:
+Looky monitors multiple job platforms, evaluates new listings against configurable preferences, and sends Telegram notifications when a matching opportunity is found. It replaces repetitive manual searches with a single automated workflow, while keeping application decisions under human control.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## How it works
+
+```mermaid
+flowchart TD
+    A["Hourly GitHub Actions trigger"] --> B["Fetch listings from six platforms"]
+    B --> C["Normalize, deduplicate and filter stale listings"]
+    C --> D["Calculate weighted relevance score"]
+    D --> E{"Meets platform threshold?"}
+    E -- No --> F["Store as ignored"]
+    E -- Yes --> G["Store as new"]
+    G --> H["Send Telegram notification"]
+    H --> I["Review in Looky dashboard"]
+    I --> J["Generate or refine proposal with AI"]
+    J --> K["Apply manually on original platform"]
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Key features
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Multi-source ingestion:** Baaeed and We Work Remotely (RSS), Remotive, Remote OK and Himalayas (public APIs), and Mostaql (public web pages).
+- **Configurable matching:** positive and negative keyword weights and individual notification thresholds for each platform.
+- **Reliable notifications:** duplicate detection, independent source error handling, and retry logic for failed Telegram messages.
+- **AI-assisted proposals:** generate and refine tailored application drafts through OpenRouter, using developer profile information and previous proposals for context.
+- **Central dashboard:** review listings, track application status, visualize job discovery trends, and manage scoring rules and integrations.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### Design decision: use AI only where it adds value
 
-## Learn More
+Job collection and relevance scoring do not call an AI model. AI is used on demand, after a relevant job has been reviewed. This keeps the scheduled workflow lightweight, reduces usage costs, and avoids sending proposals automatically.
 
-To learn more about Next.js, take a look at the following resources:
+## Tech stack
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Layer | Technology |
+| --- | --- |
+| Application | Next.js, React, TypeScript |
+| Interface | Tailwind CSS, shadcn/ui, Recharts |
+| Database | PostgreSQL (Neon), Prisma |
+| Automation | GitHub Actions, scheduled API endpoint |
+| Integrations | RSS, REST APIs, Telegram Bot API, OpenRouter |
+| Deployment | Vercel |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Documentation
 
-## Deploy on Vercel
+- [Technical and engineering manual](docs/technical_manual.md)
+- [Workflow design](docs/pipeline_v2_notify_first.md)
+- [User manual](docs/user_manual.md)
+- [Development history](docs/roadmap_progress.md)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Looky is a single-user personal project. Its core workflow is independent of the dashboard and can be triggered automatically or on demand.
